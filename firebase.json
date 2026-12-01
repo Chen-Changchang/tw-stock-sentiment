@@ -1,6 +1,5 @@
 {
   "hosting": {
-    "site": "tw-stock-sentiment-c2a4a",
     "public": "public",
     "ignore": [
       "firebase.json",

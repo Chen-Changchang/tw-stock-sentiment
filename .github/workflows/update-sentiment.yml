@@ -39,13 +39,13 @@ jobs:
           FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
         run: python scripts/fetch_tw_market.py
 
-      - name: Deploy to Firebase Hosting (tw-stock-sentiment-c2a4a)
+      - name: Deploy to Firebase Hosting (tw-stock-pulse-app)
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           channelId: live
-          projectId: pokemon-math-game-c2a4a
+          projectId: tw-stock-pulse-app
 
       - name: Save daily sentiment snapshot for next-day comparison
         run: |

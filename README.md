@@ -1,6 +1,6 @@
 # TW PULSE｜台股市場情緒儀表板
 
-正式上線網址：https://tw-stock-sentiment-c2a4a.web.app
+正式上線網址：https://tw-stock-pulse-app.web.app
 
 完全免費架構（**Firebase Hosting Spark 方案 + 零相依 Python 3 真實資料腳本 + GitHub Actions 自動排程**）的台灣股市情緒儀表板，採用 **輿情導向 50 / 50 配重**（50% 利多／利空新聞情緒 + 50% 市場硬指標），完整支援電腦與手機瀏覽。
 
@@ -12,7 +12,7 @@
 
 ### 步驟 1：取得 Firebase Service Account JSON 金鑰
 1. 開啟 Firebase 控制台服務帳戶頁面：
-   https://console.firebase.google.com/project/pokemon-math-game-c2a4a/settings/serviceaccounts/adminsdk
+   https://console.firebase.google.com/project/tw-stock-pulse-app/settings/serviceaccounts/adminsdk
 2. 點擊 **「產生新的私密金鑰（Generate new private key）」**，會下載一個 `.json` 檔案。
 3. 用記事本打開該 `.json` 檔案並複製**全部內容**（切勿把該金鑰檔上傳到 GitHub）。
 
