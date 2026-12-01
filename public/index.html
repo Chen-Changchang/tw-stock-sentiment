@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-palette="tw">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d16" />
+  <title>TW PULSE｜台股市場情緒儀表板</title>
+  <meta name="description" content="台灣股市即時市場情緒儀表板：整合 50% 利多／利空新聞情緒占比、PTT 股版散戶風向、小台散戶多空比、外資期貨淨口數、融資餘額、美股費半／台積電 ADR 溢價與歷史勝率回測。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+TC:wght@400;500;600;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
+
+  <!-- TOP HEADER -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true"><span>TW</span></div>
+        <div class="brand-text">
+          <h1 class="brand-title">TW PULSE <span class="brand-sub">台股市場情緒儀表板</span></h1>
+          <div class="brand-meta">
+            <span class="live-dot"></span>
+            <span id="updatedAtText">載入真實資料中...</span>
+            <span class="meta-divider hide-mobile">·</span>
+            <span class="weight-pill hide-mobile">新聞 50% ＋ 硬指標 50%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="taiex-ticker" id="taiexTicker">
+          <span class="ticker-label">加權 TAIEX</span>
+          <span class="ticker-value mono" id="headerTaiexValue">--</span>
+          <span class="ticker-change mono" id="headerTaiexChange">--</span>
+        </div>
+        <div class="topbar-btns">
+          <button id="paletteToggleBtn" class="btn-ghost" type="button" title="切換台股（紅漲綠跌）與美股（綠漲紅跌）配色">
+            <span id="paletteToggleLabel">紅漲綠跌</span>
+          </button>
+          <button id="methodologyBtn" class="btn-ghost" type="button">說明</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Global Leading Indicators Strip (Scroll-snap on mobile) -->
+    <div class="global-strip-wrap">
+      <div class="global-strip" id="globalStrip" aria-label="美股與匯率領先指標">
+        <div class="global-pill skeleton">載入美股費半、台積電 ADR、VIX、台幣匯率...</div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="statusBanner" class="status-banner hidden" role="alert"></div>
+
+    <!-- SECTION 1: HERO GAUGE + 5 FACTORS -->
+    <section id="sec-overview" class="grid-hero scroll-anchor">
+      <article class="card hero-gauge-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">台股綜合情緒溫度計</h2>
+            <p class="card-subtitle">0 極度恐懼 — 50 中性 — 100 極度貪婪</p>
+          </div>
+          <div class="badge-stack">
+            <span id="sentimentBadge" class="sentiment-badge">--</span>
+            <span id="scoreDeltaBadge" class="delta-badge mono hidden">--</span>
+          </div>
+        </div>
+
+        <div class="gauge-wrap">
+          <div id="sentimentGaugeChart" class="chart-gauge"></div>
+        </div>
+
+        <!-- 3-Way Sentiment Comparison: News vs PTT Retail vs Hard Market -->
+        <div class="tri-pillar">
+          <div class="pillar-item">
+            <div class="pillar-head">
+              <span>財經新聞 <small>(50%)</small></span>
+              <strong id="newsPillarScore" class="mono">--</strong>
+            </div>
+            <div class="mini-bar-track">
+              <div id="newsPillarBar" class="mini-bar-fill"></div>
+            </div>
+          </div>
+          <div class="pillar-item">
+            <div class="pillar-head">
+              <span>市場硬指標 <small>(50%)</small></span>
+              <strong id="hardPillarScore" class="mono">--</strong>
+            </div>
+            <div class="mini-bar-track">
+              <div id="hardPillarBar" class="mini-bar-fill"></div>
+            </div>
+          </div>
+          <div class="pillar-item">
+            <div class="pillar-head">
+              <span>PTT 散戶 <small>(參考)</small></span>
+              <strong id="pttPillarScore" class="mono">--</strong>
+            </div>
+            <div class="mini-bar-track">
+              <div id="pttPillarBar" class="mini-bar-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="divergenceAlert" class="divergence-alert hidden"></div>
+
+        <div class="summary-box">
+          <div class="summary-label">今日盤勢情緒速覽</div>
+          <p id="dailySummaryText" class="summary-text">載入中...</p>
+        </div>
+      </article>
+
+      <article class="card factors-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">五大情緒因子貢獻拆解</h2>
+            <p class="card-subtitle">各項真實指標分數與加權貢獻（合計 100%）</p>
+          </div>
+          <span class="pill-subtle">免費公開 API</span>
+        </div>
+
+        <div id="factorList" class="factor-list"></div>
+
+        <div class="factor-footer-note">
+          <span>總分拆解：</span>
+          <span class="mono" id="formulaBreakdownText">--</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- SECTION 2: PERSONAL WATCHLIST (localStorage) -->
+    <section id="sec-watchlist" class="card watchlist-card scroll-anchor">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">我的自選股即時監控 <span class="badge-local">本機儲存</span></h2>
+          <p class="card-subtitle">輸入任意上市台股代號或名稱（例：2330、鴻海、00878），自動追蹤今日漲跌與相關多空新聞</p>
+        </div>
+      </div>
+
+      <div class="watchlist-controls">
+        <div class="watchlist-input-wrap">
+          <input id="watchlistInput" type="text" list="stockSuggestions" placeholder="輸入代號或股名新增自選股..." autocomplete="off" />
+          <datalist id="stockSuggestions"></datalist>
+          <button id="addWatchlistBtn" type="button" class="btn-primary">＋ 加入</button>
+        </div>
+        <div class="quick-picks">
+          <span class="quick-label">快速加入：</span>
+          <button type="button" class="quick-chip" data-add-stock="2330">2330 台積電</button>
+          <button type="button" class="quick-chip" data-add-stock="2317">2317 鴻海</button>
+          <button type="button" class="quick-chip" data-add-stock="2454">2454 聯發科</button>
+          <button type="button" class="quick-chip" data-add-stock="0050">0050</button>
+          <button type="button" class="quick-chip" data-add-stock="00878">00878</button>
+        </div>
+      </div>
+
+      <div id="watchlistGrid" class="watchlist-grid"></div>
+    </section>
+
+    <!-- SECTION 3: BULLISH / BEARISH NEWS LISTS & SENTIMENT SHARE -->
+    <section id="sec-news" class="card news-hub-card scroll-anchor">
+      <div class="card-header news-hub-header">
+        <div>
+          <h2 class="card-title">利多／利空新聞列表與情緒概估占比</h2>
+          <p class="card-subtitle">整合鉅亨網、Yahoo 奇摩股市、Google 新聞即時報導，支援加權強度與則數占比切換</p>
+        </div>
+        <div class="share-mode-switch" role="tablist" aria-label="情緒占比切換">
+          <button type="button" class="mode-btn active" data-share-mode="weighted">強度加權占比</button>
+          <button type="button" class="mode-btn" data-share-mode="count">新聞則數占比</button>
+        </div>
+      </div>
+
+      <!-- Ratio Panel -->
+      <div class="news-ratio-panel">
+        <div class="ratio-stats-row">
+          <div class="ratio-stat is-bull">
+            <span class="stat-dot"></span>
+            <span class="stat-name">利多占比</span>
+            <strong id="bullSharePct" class="stat-pct mono">--%</strong>
+            <span id="bullCountSub" class="stat-sub mono">(-- 則)</span>
+          </div>
+          <div class="ratio-stat is-neutral">
+            <span class="stat-dot"></span>
+            <span class="stat-name">中性觀望</span>
+            <strong id="neutralSharePct" class="stat-pct mono">--%</strong>
+            <span id="neutralCountSub" class="stat-sub mono">(-- 則)</span>
+          </div>
+          <div class="ratio-stat is-bear">
+            <span class="stat-dot"></span>
+            <span class="stat-name">利空占比</span>
+            <strong id="bearSharePct" class="stat-pct mono">--%</strong>
+            <span id="bearCountSub" class="stat-sub mono">(-- 則)</span>
+          </div>
+          <div class="ratio-net-box">
+            <span class="net-label">新聞淨情緒差</span>
+            <strong id="netSentimentValue" class="net-value mono">--</strong>
+          </div>
+        </div>
+
+        <div class="split-bar" aria-label="利多中性利空比例條">
+          <div id="splitBarBull" class="split-seg seg-bull" style="width: 33%"></div>
+          <div id="splitBarNeutral" class="split-seg seg-neutral" style="width: 34%"></div>
+          <div id="splitBarBear" class="split-seg seg-bear" style="width: 33%"></div>
+        </div>
+
+        <div class="keywords-grid">
+          <div class="keyword-group">
+            <span class="kw-label is-bull-text">熱門利多詞</span>
+            <div id="bullKeywords" class="kw-chips"></div>
+          </div>
+          <div class="keyword-group">
+            <span class="kw-label is-bear-text">熱門利空詞</span>
+            <div id="bearKeywords" class="kw-chips"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active Topic/Keyword Pill Notice -->
+      <div id="activeFilterNotice" class="active-filter-notice hidden">
+        <span id="activeFilterText"></span>
+        <button id="clearAllFilterPill" type="button" class="btn-clear-sm">清除全部篩選</button>
+      </div>
+
+      <!-- Toolbar -->
+      <div class="news-toolbar">
+        <div class="search-wrap">
+          <input id="newsSearchInput" type="search" placeholder="搜尋個股、題材或標題（如：台積電、外資、漲停）..." />
+          <button id="clearFilterBtn" type="button" class="btn-clear hidden">清除</button>
+        </div>
+        <div class="toolbar-right">
+          <select id="sourceFilterSelect" aria-label="媒體來源篩選">
+            <option value="all">全部新聞來源</option>
+          </select>
+          <div class="news-view-tabs" role="tablist">
+            <button type="button" class="view-tab active" data-news-view="split" id="tabSplitBtn">雙欄對照</button>
+            <button type="button" class="view-tab" data-news-view="bullish" id="tabBullBtn">利多</button>
+            <button type="button" class="view-tab" data-news-view="bearish" id="tabBearBtn">利空</button>
+            <button type="button" class="view-tab" data-news-view="neutral" id="tabNeutBtn">中性</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dual Column Bullish / Bearish News Lists -->
+      <div id="newsColumnsWrap" class="news-columns">
+        <div id="bullishColumn" class="news-col">
+          <div class="news-col-head is-bull-head">
+            <div class="col-title-group">
+              <span class="col-dot"></span>
+              <h3>利多新聞列表</h3>
+              <span id="bullListBadge" class="col-count mono">0 則</span>
+            </div>
+            <span id="bullListShareHint" class="col-share-hint mono">佔多空情緒 --%</span>
+          </div>
+          <div id="bullishNewsList" class="news-list"></div>
+        </div>
+
+        <div id="bearishColumn" class="news-col">
+          <div class="news-col-head is-bear-head">
+            <div class="col-title-group">
+              <span class="col-dot"></span>
+              <h3>利空新聞列表</h3>
+              <span id="bearListBadge" class="col-count mono">0 則</span>
+            </div>
+            <span id="bearListShareHint" class="col-share-hint mono">佔多空情緒 --%</span>
+          </div>
+          <div id="bearishNewsList" class="news-list"></div>
+        </div>
+
+        <div id="neutralColumn" class="news-col hidden full-span">
+          <div class="news-col-head is-neutral-head">
+            <div class="col-title-group">
+              <span class="col-dot"></span>
+              <h3>中性觀望新聞列表</h3>
+              <span id="neutralListBadge" class="col-count mono">0 則</span>
+            </div>
+            <span class="col-share-hint">無顯著多空偏向之即時報導</span>
+          </div>
+          <div id="neutralNewsList" class="news-list neutral-grid-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: HOT STOCKS IN NEWS + TOPIC RADAR + PTT STOCK RETAIL SENTIMENT -->
+    <section id="sec-community" class="community-stack scroll-anchor">
+      <div class="grid-two-even">
+        <!-- Hot Mentioned Stocks -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">今日新聞熱門焦點個股情緒榜</h2>
+              <p class="card-subtitle">點擊任意個股即可直接篩選該股今日利多／利空新聞</p>
+            </div>
+            <span class="pill-subtle">Top 10 聲量</span>
+          </div>
+          <div id="hotStocksList" class="hot-stocks-list"></div>
+        </article>
+
+        <!-- Topic Sentiment Radar -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">利多／利空題材分類雷達</h2>
+              <p class="card-subtitle">五大核心題材今日多空新聞占比（點擊題材可篩選新聞）</p>
+            </div>
+            <span class="pill-subtle">5 大主軸</span>
+          </div>
+          <div id="topicRadarList" class="topic-radar-list"></div>
+        </article>
+      </div>
+
+      <!-- PTT Stock Board Retail Sentiment -->
+      <article class="card ptt-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">PTT Stock 股版即時散戶風向</h2>
+            <p class="card-subtitle">對比「財經媒體新聞」與「PTT 台灣散戶」溫差，偵測散戶 FOMO 或恐慌訊號</p>
+          </div>
+          <div class="ptt-header-badges">
+            <span id="pttBoomBadge" class="ptt-boom-pill mono">爆文 -- 篇</span>
+            <span id="pttScoreBadge" class="sentiment-badge mono">散戶 -- 分</span>
+          </div>
+        </div>
+
+        <div class="ptt-compare-box">
+          <div class="ptt-bar-block">
+            <div class="ptt-bar-labels">
+              <span>PTT 股版加權情緒占比（共 <strong id="pttTotalPosts" class="mono">--</strong> 篇）</span>
+              <span id="pttShareText" class="mono">偏多 --% ｜ 中性 --% ｜ 偏空 --%</span>
+            </div>
+            <div class="split-bar compact-bar">
+              <div id="pttBarBull" class="split-seg seg-bull" style="width: 33%"></div>
+              <div id="pttBarNeutral" class="split-seg seg-neutral" style="width: 34%"></div>
+              <div id="pttBarBear" class="split-seg seg-bear" style="width: 33%"></div>
+            </div>
+          </div>
+          <div id="pttVsMediaBox" class="ptt-vs-media">--</div>
+        </div>
+
+        <div id="pttHotPostsGrid" class="ptt-posts-grid"></div>
+      </article>
+    </section>
+
+    <!-- SECTION 5: HISTORY TREND + BACKTEST + HARD MARKET CHIPS -->
+    <section id="sec-market" class="grid-market scroll-anchor">
+      <div class="left-market-stack">
+        <article class="card trend-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">近 30 交易日：加權指數 vs. 市場情緒走勢</h2>
+              <p class="card-subtitle">觀察大盤走勢與情緒分數是否出現背離</p>
+            </div>
+          </div>
+          <div id="historyTrendChart" class="chart-trend"></div>
+        </article>
+
+        <!-- 1-Year Extreme Sentiment Backtest -->
+        <article class="card backtest-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">歷史極端情緒勝率回測 <span class="pill-subtle" id="backtestSampleBadge">近 1 年真實數據</span></h2>
+              <p class="card-subtitle">統計過去一年不同情緒區間下，未來 5 日與 20 日加權指數實際平均報酬與上漲勝率</p>
+            </div>
+          </div>
+          <div id="backtestGrid" class="backtest-grid"></div>
+        </article>
+      </div>
+
+      <div class="metrics-stack">
+        <!-- Futures & Retail Contrarian Card (NEW!) -->
+        <article class="card metric-card highlight-card">
+          <div class="card-header compact">
+            <h3 class="card-title sm">期貨籌碼與散戶反指標 <small class="muted" id="futuresDateLabel">--</small></h3>
+            <span class="pill-subtle">TAIFEX</span>
+          </div>
+          <div class="futures-grid">
+            <div class="futures-box">
+              <span class="futures-label">外資台指期淨未平倉</span>
+              <strong id="txForeignNetVal" class="futures-val mono">-- 口</strong>
+              <span id="txForeignHint" class="futures-hint">外資期貨避險／方向水位</span>
+            </div>
+            <div class="futures-box">
+              <span class="futures-label">小台散戶多空比（反指標）</span>
+              <strong id="mtxRetailRatioVal" class="futures-val mono">--%</strong>
+              <span id="mtxRetailHint" class="futures-hint">--</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Institutional Investors + Margin Balance -->
+        <article class="card metric-card">
+          <div class="card-header compact">
+            <h3 class="card-title sm">三大法人現貨 & 融資餘額 <small class="muted" id="instDateLabel">--</small></h3>
+            <span class="mono metric-pill" id="inst5dBadge">近5日 -- 億</span>
+          </div>
+          <div class="inst-grid">
+            <div class="inst-cell">
+              <span class="inst-label">外資</span>
+              <strong id="instForeign" class="mono">--</strong>
+            </div>
+            <div class="inst-cell">
+              <span class="inst-label">投信</span>
+              <strong id="instTrust" class="mono">--</strong>
+            </div>
+            <div class="inst-cell">
+              <span class="inst-label">自營商</span>
+              <strong id="instDealer" class="mono">--</strong>
+            </div>
+            <div class="inst-cell highlight">
+              <span class="inst-label">單日合計</span>
+              <strong id="instTotal" class="mono">--</strong>
+            </div>
+          </div>
+          <div class="margin-strip">
+            <div class="margin-item">
+              <span class="margin-label">大盤融資餘額</span>
+              <strong id="marginBalanceVal" class="mono">-- 億</strong>
+            </div>
+            <div class="margin-item">
+              <span class="margin-label">單日增減</span>
+              <strong id="marginChangeVal" class="mono">-- 億</strong>
+            </div>
+            <div class="margin-item">
+              <span class="margin-label">近 5 日增減</span>
+              <strong id="marginChange5dVal" class="mono">-- 億</strong>
+            </div>
+          </div>
+        </article>
+
+        <!-- Market Breadth -->
+        <article class="card metric-card">
+          <div class="card-header compact">
+            <h3 class="card-title sm">上市漲跌家數廣度</h3>
+            <span class="mono metric-pill" id="breadthRatioBadge">上漲比 --%</span>
+          </div>
+          <div class="breadth-numbers">
+            <div><span class="dot-up"></span>上漲 <strong id="breadthAdv" class="mono">--</strong> <small class="limit-tag up" id="breadthLimitUp">漲停 --</small></div>
+            <div><span class="dot-flat"></span>平盤 <strong id="breadthFlat" class="mono">--</strong></div>
+            <div><span class="dot-down"></span>下跌 <strong id="breadthDec" class="mono">--</strong> <small class="limit-tag down" id="breadthLimitDown">跌停 --</small></div>
+          </div>
+          <div class="breadth-bar">
+            <div id="breadthBarUp" class="b-seg b-up" style="width: 50%"></div>
+            <div id="breadthBarFlat" class="b-seg b-flat" style="width: 10%"></div>
+            <div id="breadthBarDown" class="b-seg b-down" style="width: 40%"></div>
+          </div>
+        </article>
+
+        <!-- TAIFEX Put/Call Ratio -->
+        <article class="card metric-card">
+          <div class="card-header compact">
+            <h3 class="card-title sm">選擇權 Put/Call Ratio</h3>
+            <span class="muted small" id="pcrDateLabel">--</span>
+          </div>
+          <div class="pcr-grid">
+            <div class="pcr-box">
+              <span class="pcr-label">未平倉量比 (OI P/C)</span>
+              <strong id="pcrOiValue" class="pcr-val mono">--%</strong>
+              <span id="pcrOiHint" class="pcr-hint">基準 100%（>100% 偏多）</span>
+            </div>
+            <div class="pcr-box">
+              <span class="pcr-label">成交量比 (Vol P/C)</span>
+              <strong id="pcrVolValue" class="pcr-val mono">--%</strong>
+              <span class="pcr-hint">反映當日避險交易熱度</span>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- SECTION 6: SECTORS & TOP MOVERS -->
+    <section id="sec-sectors" class="grid-bottom scroll-anchor">
+      <article class="card sector-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">上市產業類股強弱分布</h2>
+            <p class="card-subtitle">證交所 MI_INDEX 各大產業指數當日漲跌幅 (%)</p>
+          </div>
+        </div>
+        <div id="sectorBarChart" class="chart-sector"></div>
+      </article>
+
+      <article class="card movers-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">當日強勢／弱勢焦點個股</h2>
+            <p class="card-subtitle">證交所全市場上市普通股收盤漲跌幅排行</p>
+          </div>
+        </div>
+        <div class="movers-cols">
+          <div>
+            <h4 class="mover-col-title is-bull-text">強勢領漲 Top 6</h4>
+            <div id="topGainersList" class="mover-list"></div>
+          </div>
+          <div>
+            <h4 class="mover-col-title is-bear-text">弱勢承壓 Top 6</h4>
+            <div id="topLosersList" class="mover-list"></div>
+          </div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <div class="api-health">
+        <span class="api-health-label">免費公開資料來源狀態：</span>
+        <div id="apiStatusBadges" class="api-badges"></div>
+      </div>
+      <p class="disclaimer">
+        免責聲明：本儀表板資料透過證交所 OpenAPI、期交所 OpenAPI、FinMind、Yahoo Finance、PTT Stock 版及公開財經新聞 RSS 自動彙整計算，僅供台股市場情緒觀察與研究參考，不構成任何投資建議。
+      </p>
+    </div>
+  </footer>
+
+  <!-- Mobile Bottom Sticky Navigation Bar -->
+  <nav class="mobile-bottom-nav" aria-label="手機快速導覽">
+    <a href="#sec-overview" class="mnav-item active" data-target="sec-overview">
+      <span class="mnav-ico">🌡️</span>
+      <span>溫度計</span>
+    </a>
+    <a href="#sec-watchlist" class="mnav-item" data-target="sec-watchlist">
+      <span class="mnav-ico">⭐</span>
+      <span>自選股</span>
+    </a>
+    <a href="#sec-news" class="mnav-item" data-target="sec-news">
+      <span class="mnav-ico">📰</span>
+      <span>多空新聞</span>
+    </a>
+    <a href="#sec-community" class="mnav-item" data-target="sec-community">
+      <span class="mnav-ico">💬</span>
+      <span>PTT/題材</span>
+    </a>
+    <a href="#sec-market" class="mnav-item" data-target="sec-market">
+      <span class="mnav-ico">📊</span>
+      <span>籌碼回測</span>
+    </a>
+  </nav>
+
+  <!-- Methodology Modal -->
+  <div id="methodologyModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="modalTitle">台股情緒分數與各項指標計算說明</h3>
+        <button id="closeModalBtn" type="button" class="btn-close" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <h4>1. 總綜合情緒分數（0 ～ 100 分）</h4>
+        <p>採用 <strong>輿情導向 50 / 50 配重</strong>：</p>
+        <ul>
+          <li><strong>新聞多空情緒（50%）</strong>：抓取鉅亨網、Yahoo 奇摩股市與 Google 新聞近 3 日報導，以台股專用多空詞庫、否定／轉折規則及發布時效加權計算。</li>
+          <li><strong>市場硬指標（50%）</strong>：由 4 項各佔 12.5% 組成：大盤動能（MA20 乖離與 5 日動能）、上市漲跌家數廣度、三大法人現貨 5 日買賣超、期權籌碼（選擇權 P/C Ratio + 小台散戶多空比反指標 + 外資台指期淨未平倉）。</li>
+        </ul>
+        <h4>2. 台股進階指標判讀</h4>
+        <ul>
+          <li><strong>小台散戶多空比（反指標）</strong>：由期交所「-(三大法人小台淨未平倉) ÷ 全市場小台總未平倉」求得。大於 +15% 代表散戶大舉作多（留意高檔風險）；低於 -15% 代表散戶偏空（常具軋空力道）。</li>
+          <li><strong>台積電 ADR 溢價率</strong>：以 `(TSM × USD/TWD ÷ 5) ÷ 台積電 2330 收盤價 - 1` 換算，正值代表美股 ADR 相對台股溢價。</li>
+          <li><strong>PTT Stock 股版散戶情緒</strong>：抓取股版最新 4 頁文章，結合台股與 PTT 社群用語及推爆熱度加權計算，方便與媒體新聞做溫差對照。</li>
+          <li><strong>歷史極端情緒回測</strong>：以過去 1 年真實加權指數與法人籌碼還原每日市場情緒，實測各區間後 5 日／20 日平均報酬與勝率。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
