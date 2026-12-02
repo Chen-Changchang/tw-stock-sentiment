@@ -308,7 +308,9 @@
       .join("");
 
     const contribSum = factors.map((f) => `${Number(f.contribution).toFixed(1)}`).join(" + ");
-    $("formulaBreakdownText").textContent = `${contribSum} = ${Number(state.data.overview.compositeScore).toFixed(1)} 分`;
+    const penalty = Number(state.data.overview.riskPenalty || 0);
+    const penaltyStr = penalty > 0 ? ` − 避險警戒 ${penalty.toFixed(1)}` : "";
+    $("formulaBreakdownText").textContent = `${contribSum}${penaltyStr} = ${Number(state.data.overview.compositeScore).toFixed(1)} 分`;
   }
 
   // --- Watchlist (localStorage) ---

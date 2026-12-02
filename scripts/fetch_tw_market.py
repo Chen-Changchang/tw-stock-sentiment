@@ -1058,14 +1058,14 @@ def recompute_news_aggregates(
             if g:
                 group_counts[g] = group_counts.get(g, 0) + 1
 
-    scope_mult_map = {"大盤級": 1.55, "產業級": 1.25, "個股級": 0.88}
+    scope_mult_map = {"大盤級": 1.70, "產業級": 1.20, "個股級": 0.72}
     for n in scored:
         if use_event_dedup and n.get("aiRated"):
             scope_w = scope_mult_map.get(n.get("scope", "個股級"), 1.0)
             g = (n.get("eventGroup") or "").strip().lower()
             dedup_w = 1.0 / math.sqrt(group_counts[g]) if (g and group_counts.get(g, 1) > 1) else 1.0
             base_mag = abs(safe_float(n.get("score"), 0.0)) / 18.0
-            n["effectivePower"] = round(max(0.2, base_mag) * n.get("recencyWeight", 1.0) * scope_w * dedup_w, 3)
+            n["effectivePower"] = round(max(0.15, base_mag) * n.get("recencyWeight", 1.0) * scope_w * dedup_w, 3)
 
     bullish = [n for n in scored if n["sentiment"] == "bullish"]
     bearish = [n for n in scored if n["sentiment"] == "bearish"]
@@ -1207,12 +1207,16 @@ def enrich_with_gemini_fingpt(
 【PTT Stock 股版熱門貼文（格式：id|[推數] 標題）】
 {chr(10).join(ptt_lines)}
 
-【評分原則】
-1. 真正理解台股語境、轉折詞與主客體（例如「台積電創高但傳產疲軟」對大盤仍偏多；「利空出盡」偏多；「漲多拉回」微空）。
-2. 將重複報導同一事件的新聞給予相同的簡短 `eventGroup`（4~10字，如「台積電法說報喜」「聯準會降息預期」），讓系統自動去重防灌票；獨立事件可留空字串。
-3. 區分 `scope`：「大盤級」（影響整體加權指數、總經、聯準會、外資大盤籌碼、台積電等權值主軸）、「產業級」（影響特定族群如AI/航運/金融/ETF）、「個股級」（僅限單一中小型股）。
-4. PTT 貼文請特別辨識台灣股版反串文化（例如「穩了」「睡公園」「丸子」「數錢」「空蛙/多蛙」反諷），標記 `isSarcasm: true/false` 並判斷真實散戶情緒。
-5. 請為每則新聞輸出 `sentiment`（"bullish" / "neutral" / "bearish"）、`score`（-100 到 +100 整數，中性介於 -15 到 +15）、`scope`、`eventGroup`、`reason`（12字內精簡理由）。
+【評分原則（務必嚴格過濾軟文與樂觀偏差）】
+1. 真正理解台股語境、轉折詞與主客體（例如「台積電創高但傳產疲軟」對大盤仍偏多；「利空出盡」偏多；「開高走低吐回千點漲幅」為大盤級強利空）。
+2. **嚴格過濾媒體樂觀偏差與業配軟文（極重要）**：
+   - 投顧／名嘴喊進文、理財教學文（如「鎖定被錯殺飆股」「現在逢低買進是明智之舉」「專家曝3買法」「這幾檔上看」）、展會活動公關新聞（如「科技展十週年」「推新品牌」）、一般換股或配息提醒 ➔ **一律歸為 `neutral`（score 介於 -10 到 +10）且 `scope` 最多 `個股級`**，絕不可給「大盤級」利多高分！
+   - 單一中小型公司的例行月營收公告，除非引發整個族群共振，否則 `scope` 一律為 `個股級`，不可標為 `大盤級`。
+3. **重視實質系統性風險**：大盤單日收黑重挫、劇烈震盪翻黑、外資期貨空單創高、選擇權避險升溫、通膨／升息／關稅／地緣政治風險 ➔ 務必給予 `大盤級` 實質負分（-55 到 -95）。
+4. 將重複報導同一事件的新聞給予相同的簡短 `eventGroup`（4~10字），讓系統自動去重防灌票；獨立事件可留空字串。
+5. 區分 `scope`：「大盤級」（實質影響加權指數、總經、外資大盤期現貨、台積電等權值核心）、「產業級」（影響特定族群基本面）、「個股級」（僅限單一公司或一般評論）。
+6. PTT 貼文請特別辨識台灣股版反串文化（例如「穩了」「睡公園」「丸子」「數錢」「空蛙/多蛙」反諷），標記 `isSarcasm: true/false` 並給出真實散戶情緒分數。
+7. 請為每則新聞輸出 `sentiment`（"bullish" / "neutral" / "bearish"）、`score`（-100 到 +100 整數，中性介於 -15 到 +15）、`scope`、`eventGroup`、`reason`（12字內精簡理由）。
 
 【必須輸出的 JSON 結構】
 {{
@@ -1402,6 +1406,7 @@ def score_taiex_momentum(taiex_rows: List[Dict[str, Any]]) -> Tuple[float, Dict[
         return 50.0, {
             "close": None, "change": 0.0, "changePct": 0.0,
             "ma20": None, "biasMa20Pct": 0.0, "return5dPct": 0.0,
+            "intradayRange": 0.0, "closePosPct": 50.0,
             "date": NOW_TW.strftime("%Y-%m-%d"),
         }
     closes = [safe_float(r.get("close")) for r in taiex_rows if safe_float(r.get("close")) > 0]
@@ -1411,12 +1416,28 @@ def score_taiex_momentum(taiex_rows: List[Dict[str, Any]]) -> Tuple[float, Dict[
     change = round(latest_close - prev_close, 2)
     change_pct = round((change / prev_close * 100.0), 2) if prev_close > 0 else 0.0
 
+    # Intraday K-bar position (detects sharp gap-up fade / long upper shadow reversal)
+    day_high = safe_float(latest.get("max"), latest_close)
+    day_low = safe_float(latest.get("min"), latest_close)
+    intraday_range = round(max(0.0, day_high - day_low), 2)
+    close_pos = ((latest_close - day_low) / (day_high - day_low)) if day_high > day_low else 0.5
+    close_pos_pct = round(close_pos * 100.0, 1)
+
     ma20 = round(sum(closes[-20:]) / len(closes[-20:]), 2)
     bias_ma20_pct = round((latest_close - ma20) / ma20 * 100.0, 2) if ma20 > 0 else 0.0
     ref_5d = closes[-6] if len(closes) >= 6 else closes[0]
     ret_5d_pct = round((latest_close - ref_5d) / ref_5d * 100.0, 2) if ref_5d > 0 else 0.0
 
-    score = round(clamp(0.6 * (50.0 + bias_ma20_pct / 6.0 * 35.0) + 0.4 * (50.0 + ret_5d_pct / 5.0 * 35.0), 5.0, 95.0), 1)
+    # Calibrated responsive momentum: 35% today's return + 15% intraday close position + 30% MA20 bias + 20% 5d return
+    s_day = clamp(50.0 + (change_pct / 2.2) * 40.0, 5.0, 95.0)
+    s_bar = clamp(close_pos * 100.0, 10.0, 90.0)
+    s_ma = clamp(50.0 + (bias_ma20_pct / 6.0) * 35.0, 5.0, 95.0)
+    s_5d = clamp(50.0 + (ret_5d_pct / 6.0) * 32.0, 5.0, 95.0)
+
+    # Extra penalty for violent intraday reversal (range > 2.2% of index & closed in bottom 35%)
+    reversal_penalty = 8.0 if (latest_close > 0 and (intraday_range / latest_close) >= 0.022 and close_pos < 0.35) else 0.0
+
+    score = round(clamp(0.35 * s_day + 0.15 * s_bar + 0.30 * s_ma + 0.20 * s_5d - reversal_penalty, 5.0, 95.0), 1)
     return score, {
         "close": round(latest_close, 2),
         "change": change,
@@ -1424,6 +1445,8 @@ def score_taiex_momentum(taiex_rows: List[Dict[str, Any]]) -> Tuple[float, Dict[
         "ma20": ma20,
         "biasMa20Pct": bias_ma20_pct,
         "return5dPct": ret_5d_pct,
+        "intradayRange": intraday_range,
+        "closePosPct": close_pos_pct,
         "date": latest.get("date", NOW_TW.strftime("%Y-%m-%d")),
     }
 
@@ -1519,8 +1542,12 @@ def score_institutional(inst_rows: List[Dict[str, Any]]) -> Tuple[float, Dict[st
 
     latest_d = dates[-1]
     latest = by_date[latest_d]
+    latest_total_b = latest["total"] / 1e8
     sum_5d_billion = sum(by_date[d]["total"] for d in dates[-5:]) / 1e8
-    score = round(clamp(50.0 + (sum_5d_billion / 750.0) * 42.0, 5.0, 95.0), 1)
+    # Blend today's spot flow (35%) with 5-day cumulative flow (65%) so sudden institutional turns reflect immediately
+    s_1d = clamp(50.0 + (latest_total_b / 250.0) * 40.0, 5.0, 95.0)
+    s_5d = clamp(50.0 + (sum_5d_billion / 750.0) * 42.0, 5.0, 95.0)
+    score = round(clamp(0.35 * s_1d + 0.65 * s_5d, 5.0, 95.0), 1)
     return score, {
         "date": latest_d,
         "latestForeignBillion": round(latest["foreign"] / 1e8, 2),
@@ -1643,18 +1670,18 @@ def score_options_and_futures(
         pcr_score = clamp(50.0 + ((oi_pcr - 100.0) / 35.0) * 40.0, 5.0, 95.0)
         pcr_info = {"date": latest_d, "oiPutCallRatio": round(oi_pcr, 2), "volPutCallRatio": round(vol_pcr, 2)}
 
-    # Blend with contrarian MTX Retail ratio & Foreign TX Net OI if available
+    # Blend with Foreign TX Net OI (35%) & contrarian MTX Retail ratio (20%) & Options P/C (45%)
     parts = [pcr_score]
-    weights = [0.55]
+    weights = [0.45]
+    if futures_info.get("txForeignNetOi") is not None:
+        # Calibrated TX foreign net OI: -100,000 extreme hedging (~10), -40,000 cautious (~38), 0 bullish (~66)
+        s_tx = clamp(66.0 + (futures_info["txForeignNetOi"] / 100000.0) * 56.0, 5.0, 95.0)
+        parts.append(s_tx)
+        weights.append(0.35)
     if futures_info.get("mtxRetailRatioPct") is not None:
         # Contrarian: negative retail ratio -> bullish (+), positive retail ratio -> bearish (-)
         s_retail = clamp(50.0 - (futures_info["mtxRetailRatioPct"] / 25.0) * 35.0, 8.0, 92.0)
         parts.append(s_retail)
-        weights.append(0.25)
-    if futures_info.get("txForeignNetOi") is not None:
-        # Foreign TX net OI: -45000 bearish, +10000 bullish (baseline around -15000 in recent years)
-        s_tx = clamp(50.0 + ((futures_info["txForeignNetOi"] + 15000.0) / 30000.0) * 35.0, 8.0, 92.0)
-        parts.append(s_tx)
         weights.append(0.20)
 
     blended = round(sum(p * w for p, w in zip(parts, weights)) / sum(weights), 1)
@@ -1990,18 +2017,23 @@ def main() -> int:
     futures_info = parse_futures_chips(inst_fut_rows, daily_fut_rows)
     deriv_score, pcr_info, pcr_map = score_options_and_futures(pcr_rows, futures_info)
 
-    hard_score = round((mom_score + breadth_score + inst_score + deriv_score) / 4.0, 1)
+    # Calibrated Hard Market Score (50% total: 12% Momentum + 10% Breadth + 10% Spot Inst + 18% Derivatives/Hedging)
+    hard_score = round((0.12 * mom_score + 0.10 * breadth_score + 0.10 * inst_score + 0.18 * deriv_score) / 0.50, 1)
 
     # 10. Optional FinGPT-Style Gemini Semantic Sentiment Upgrade (Auto-fallback to lexicon if unset)
     market_context = {
         "taiexClose": taiex_info.get("close"),
         "taiexChangePct": taiex_info.get("changePct"),
+        "taiexIntradayRange": taiex_info.get("intradayRange"),
+        "taiexClosePosPct": taiex_info.get("closePosPct"),
         "taiexDate": taiex_info.get("date"),
         "advancing": breadth_info.get("advancing"),
         "declining": breadth_info.get("declining"),
+        "instLatestBillion": inst_info.get("latestTotalBillion"),
         "inst5dBillion": inst_info.get("sum5dTotalBillion"),
         "txForeignNetOi": futures_info.get("txForeignNetOi"),
         "mtxRetailRatioPct": futures_info.get("mtxRetailRatioPct"),
+        "oiPutCallRatio": pcr_info.get("oiPutCallRatio"),
         "tsmAdrPremiumPct": global_info.get("tsmAdrPremiumPct"),
         "hardMarketScore": hard_score,
     }
@@ -2012,7 +2044,23 @@ def main() -> int:
     print(f"[OK] AI 語意情緒引擎: {ai_status}")
 
     news_score = news_info["score"]
-    composite_score = round(clamp(0.50 * news_score + 0.50 * hard_score, 0.0, 100.0), 1)
+    ptt_score = ptt_info["score"]
+
+    # Calibrated 6-factor composite:
+    # Sentiment Pillar (50%): 35% AI News + 15% PTT Retail
+    # Hard Pillar (50%): 12% TAIEX Momentum/Reversal + 10% Breadth + 10% Spot Inst + 18% Derivatives/Hedging
+    raw_composite = (
+        0.35 * news_score
+        + 0.15 * ptt_score
+        + 0.12 * mom_score
+        + 0.10 * breadth_score
+        + 0.10 * inst_score
+        + 0.18 * deriv_score
+    )
+
+    # Transparent Hedging Risk Penalty: when options/futures hedging flashes red (< 35), dampen excessive optimism
+    risk_penalty = round(min(8.0, (35.0 - deriv_score) * 0.35), 1) if deriv_score < 35.0 else 0.0
+    composite_score = round(clamp(raw_composite - risk_penalty, 0.0, 100.0), 1)
     label_info = get_sentiment_label(composite_score)
 
     history, backtest = build_history_and_backtest(taiex_rows, inst_map, pcr_map, composite_score)
@@ -2021,56 +2069,69 @@ def main() -> int:
     factors = [
         {
             "key": "news",
-            "name": "AI 新聞多空情緒" if ai_analysis.get("enabled") else "新聞多空情緒",
+            "name": "AI 財經新聞情緒" if ai_analysis.get("enabled") else "財經新聞情緒",
             "category": "輿情面",
-            "weightPct": 50.0,
+            "weightPct": 35.0,
             "score": news_score,
-            "contribution": round(news_score * 0.50, 1),
+            "contribution": round(news_score * 0.35, 1),
             "detail": (
                 f"利多 {news_info['weightedShare']['bullishPct']}% / 利空 {news_info['weightedShare']['bearishPct']}% · "
-                + (f"Gemini 語意＋去重" if ai_analysis.get("enabled") else f"PTT 散戶 {ptt_info['score']:.0f} 分")
+                + ("已過濾軟文並事件去重" if ai_analysis.get("enabled") else "規則詞典加權")
             ),
         },
         {
-            "key": "momentum",
-            "name": "大盤動能 (MA20)",
+            "key": "ptt",
+            "name": "PTT 股版散戶情緒",
+            "category": "輿情面",
+            "weightPct": 15.0,
+            "score": ptt_score,
+            "contribution": round(ptt_score * 0.15, 1),
+            "detail": (
+                f"{ptt_info.get('aiMoodLabel') or '散戶即時風向'} · 爆文 {ptt_info.get('boomCount', 0)} 篇"
+                + (f" · 反串 {ai_analysis.get('sarcasmDetectedCount', 0)} 篇" if ai_analysis.get("enabled") else "")
+            ),
+        },
+        {
+            "key": "options",
+            "name": "期權籌碼與避險警戒",
             "category": "硬指標",
-            "weightPct": 12.5,
+            "weightPct": 18.0,
+            "score": deriv_score,
+            "contribution": round(deriv_score * 0.18, 1),
+            "detail": " · ".join(
+                p for p in [
+                    f"外資期貨 {futures_info['txForeignNetOi']:+,d} 口" if futures_info.get("txForeignNetOi") is not None else "",
+                    f"P/C {pcr_info['oiPutCallRatio']:.1f}%" if pcr_info.get("oiPutCallRatio") is not None else "",
+                    f"小台散戶 {futures_info['mtxRetailRatioPct']:+.1f}%" if futures_info.get("mtxRetailRatioPct") is not None else "",
+                ] if p
+            ) or "期交所衍生品綜合評分",
+        },
+        {
+            "key": "momentum",
+            "name": "大盤動能與日內反轉",
+            "category": "硬指標",
+            "weightPct": 12.0,
             "score": mom_score,
-            "contribution": round(mom_score * 0.125, 1),
-            "detail": f"月線乖離 {taiex_info['biasMa20Pct']:+.2f}% · 5日 {taiex_info['return5dPct']:+.2f}%",
+            "contribution": round(mom_score * 0.12, 1),
+            "detail": f"今日 {taiex_info['changePct']:+.2f}% · 月線乖離 {taiex_info['biasMa20Pct']:+.2f}% · 震幅 {taiex_info.get('intradayRange', 0):.0f} 點",
         },
         {
             "key": "breadth",
             "name": "上市漲跌廣度",
             "category": "硬指標",
-            "weightPct": 12.5,
+            "weightPct": 10.0,
             "score": breadth_score,
-            "contribution": round(breadth_score * 0.125, 1),
+            "contribution": round(breadth_score * 0.10, 1),
             "detail": f"上漲 {breadth_info['advancing']} 家 / 下跌 {breadth_info['declining']} 家（漲停 {breadth_info['limitUp']}）",
         },
         {
             "key": "institutional",
             "name": "三大法人現貨籌碼",
             "category": "硬指標",
-            "weightPct": 12.5,
+            "weightPct": 10.0,
             "score": inst_score,
-            "contribution": round(inst_score * 0.125, 1),
-            "detail": f"近5日合計 {inst_info['sum5dTotalBillion']:+.1f} 億 · 融資 {margin_info['changeBillion']:+.1f} 億" if margin_info.get("changeBillion") is not None else f"近5日合計 {inst_info['sum5dTotalBillion']:+.1f} 億元",
-        },
-        {
-            "key": "options",
-            "name": "期權籌碼與反指標",
-            "category": "硬指標",
-            "weightPct": 12.5,
-            "score": deriv_score,
-            "contribution": round(deriv_score * 0.125, 1),
-            "detail": " · ".join(
-                p for p in [
-                    f"P/C {pcr_info['oiPutCallRatio']:.1f}%" if pcr_info.get("oiPutCallRatio") is not None else "",
-                    f"小台散戶 {futures_info['mtxRetailRatioPct']:+.1f}%" if futures_info.get("mtxRetailRatioPct") is not None else "",
-                ] if p
-            ) or "期交所衍生品綜合評分",
+            "contribution": round(inst_score * 0.10, 1),
+            "detail": f"今日 {inst_info['latestTotalBillion']:+.1f} 億 · 近5日 {inst_info['sum5dTotalBillion']:+.1f} 億",
         },
     ]
 
@@ -2092,7 +2153,9 @@ def main() -> int:
         "overview": {
             "compositeScore": composite_score,
             "newsSentimentScore": news_score,
+            "pttSentimentScore": ptt_score,
             "hardMarketScore": hard_score,
+            "riskPenalty": risk_penalty,
             "level": label_info["level"],
             "label": label_info["label"],
             "description": label_info["desc"],

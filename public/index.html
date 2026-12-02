@@ -95,11 +95,20 @@
         <div class="tri-pillar">
           <div class="pillar-item">
             <div class="pillar-head">
-              <span>財經新聞 <small>(50%)</small></span>
+              <span>財經新聞 <small>(35%)</small></span>
               <strong id="newsPillarScore" class="mono">--</strong>
             </div>
             <div class="mini-bar-track">
               <div id="newsPillarBar" class="mini-bar-fill"></div>
+            </div>
+          </div>
+          <div class="pillar-item">
+            <div class="pillar-head">
+              <span>PTT 散戶 <small>(15%)</small></span>
+              <strong id="pttPillarScore" class="mono">--</strong>
+            </div>
+            <div class="mini-bar-track">
+              <div id="pttPillarBar" class="mini-bar-fill"></div>
             </div>
           </div>
           <div class="pillar-item">
@@ -109,15 +118,6 @@
             </div>
             <div class="mini-bar-track">
               <div id="hardPillarBar" class="mini-bar-fill"></div>
-            </div>
-          </div>
-          <div class="pillar-item">
-            <div class="pillar-head">
-              <span>PTT 散戶 <small>(參考)</small></span>
-              <strong id="pttPillarScore" class="mono">--</strong>
-            </div>
-            <div class="mini-bar-track">
-              <div id="pttPillarBar" class="mini-bar-fill"></div>
             </div>
           </div>
         </div>
@@ -133,10 +133,10 @@
       <article class="card factors-card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">五大情緒因子貢獻拆解</h2>
-            <p class="card-subtitle">各項真實指標分數與加權貢獻（合計 100%）</p>
+            <h2 class="card-title">六大情緒因子貢獻拆解</h2>
+            <p class="card-subtitle">輿情 50%（新聞 35%＋PTT 15%）＋ 硬指標 50%（含期權避險警戒修正）</p>
           </div>
-          <span class="pill-subtle">免費公開 API</span>
+          <span class="pill-subtle">實戰校準版</span>
         </div>
 
         <div id="factorList" class="factor-list"></div>
@@ -627,11 +627,12 @@
         <button id="closeModalBtn" type="button" class="btn-close" aria-label="關閉">✕</button>
       </div>
       <div class="modal-body">
-        <h4>1. 總綜合情緒分數（0 ～ 100 分）</h4>
-        <p>採用 <strong>輿情導向 50 / 50 配重</strong>：</p>
+        <h4>1. 總綜合情緒分數（0 ～ 100 分，實戰校準版）</h4>
+        <p>採用 <strong>輿情 50% ＋ 硬指標 50%</strong> 六大因子加權，並內建避險警戒修正：</p>
         <ul>
-          <li><strong>新聞多空情緒（50%）</strong>：抓取鉅亨網、Yahoo 奇摩股市與 Google 新聞近 3 日報導，以台股專用多空詞庫、否定／轉折規則及發布時效加權計算。</li>
-          <li><strong>市場硬指標（50%）</strong>：由 4 項各佔 12.5% 組成：大盤動能（MA20 乖離與 5 日動能）、上市漲跌家數廣度、三大法人現貨 5 日買賣超、期權籌碼（選擇權 P/C Ratio + 小台散戶多空比反指標 + 外資台指期淨未平倉）。</li>
+          <li><strong>輿情面（50%）</strong>：<strong>AI 財經新聞情緒（35%）</strong>（自動過濾投顧喊多軟文、公關稿並做重複事件去重）＋ <strong>PTT 股版散戶情緒（15%）</strong>（自動識別反串文，平衡媒體樂觀偏差）。</li>
+          <li><strong>市場硬指標（50%）</strong>：<strong>期權籌碼與避險警戒（18%）</strong>（外資台指期淨未平倉＋選擇權 P/C Ratio＋小台散戶多空比）＋ <strong>大盤動能與日內反轉（12%）</strong>（含單日漲跌與長上影線反轉）＋ <strong>上市漲跌廣度（10%）</strong>＋ <strong>三大法人現貨（10%）</strong>。</li>
+          <li><strong>避險警戒修正</strong>：當期權避險分數低於 35 分（如外資空單創高且 P/C 跌破 80%）時，自動扣減最多 8 分，防止系統在避險亮紅燈時過度樂觀。</li>
         </ul>
         <h4>2. 台股進階指標判讀</h4>
         <ul>
