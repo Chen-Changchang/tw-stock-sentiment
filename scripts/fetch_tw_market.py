@@ -2104,6 +2104,37 @@ def main() -> int:
     composite_score = round(clamp(raw_composite - risk_penalty, 0.0, 100.0), 1)
     label_info = get_sentiment_label(composite_score)
 
+    # Alpha-Seeker V37 L1 Macro Risk Envelope & DCS (Data Credibility Score)
+    core_api_keys = [k for k in api_status.keys() if k != "AI 語意引擎"]
+    ok_apis = sum(1 for k in core_api_keys if str(api_status.get(k, "")).startswith("OK"))
+    dcs_pct = round((ok_apis / max(1, len(core_api_keys))) * 100.0, 1)
+
+    vix_item = next((x for x in (global_info.get("items") or []) if x.get("key") == "vix"), None)
+    vix_val = safe_float(vix_item.get("price"), 18.0) if vix_item else 18.0
+    g3_vix_triggered = vix_val > 30.0
+
+    if g3_vix_triggered or composite_score < 42.0:
+        l1_status = "偏空"
+        env_coef = 0.55 if g3_vix_triggered else 0.65
+    elif composite_score >= 60.0 and deriv_score >= 40.0 and vix_val < 25.0:
+        l1_status = "偏多"
+        env_coef = 1.00 if deriv_score >= 48.0 else 0.90
+    else:
+        l1_status = "中性"
+        env_coef = 0.75 if deriv_score < 35.0 else 0.85
+
+    alpha_l1 = {
+        "l1Status": l1_status,
+        "envCoef": env_coef,
+        "dcsPct": dcs_pct,
+        "dcsDegraded": dcs_pct < 60.0,
+        "vixValue": round(vix_val, 2),
+        "g3VixTriggered": g3_vix_triggered,
+        "derivScore": deriv_score,
+        "compositeScore": composite_score,
+        "updatedAt": NOW_TW.strftime("%Y-%m-%d"),
+    }
+
     history, backtest = build_history_and_backtest(taiex_rows, inst_map, pcr_map, composite_score)
     deltas = compute_deltas(composite_score, news_info["weightedShare"]["bullishPct"], history)
 
@@ -2205,6 +2236,7 @@ def main() -> int:
             "delta": deltas,
         },
         "aiAnalysis": ai_analysis,
+        "alphaSeekerL1": alpha_l1,
         "globalIndicators": global_info,
         "factors": factors,
         "market": {

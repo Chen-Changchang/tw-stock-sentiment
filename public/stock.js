@@ -10,7 +10,7 @@
     indexData: null,
     currentCode: null,
     stockData: null,
-    sortBy: "score",
+    sortBy: "exposure",
     palette: localStorage.getItem("tw_pulse_palette") || "tw",
     shareMode: "weighted",
     newsView: isMobileViewport() ? "bullish" : "split",
@@ -154,7 +154,9 @@
 
   function renderSelectorStrip() {
     const list = (state.indexData?.stocks || []).slice();
-    if (state.sortBy === "score") {
+    if (state.sortBy === "exposure") {
+      list.sort((a, b) => (b.maxExposurePct || 0) - (a.maxExposurePct || 0) || b.compositeScore - a.compositeScore);
+    } else if (state.sortBy === "score") {
       list.sort((a, b) => b.compositeScore - a.compositeScore);
     } else if (state.sortBy === "change") {
       list.sort((a, b) => (b.changePct || 0) - (a.changePct || 0));
@@ -166,9 +168,10 @@
         const active = s.code === state.currentCode ? "is-active" : "";
         const chgCls = s.changePct > 0 ? "val-up" : s.changePct < 0 ? "val-down" : "val-flat";
         const scColor = getScoreColor(s.compositeScore);
+        const yTag = s.maxExposurePct !== undefined ? `<span class="sp-y">Y:${s.maxExposurePct}%</span>` : "";
         return `
           <button type="button" class="stock-pill-btn ${active}" data-stock-code="${escapeHtml(s.code)}">
-            <span class="sp-name">${escapeHtml(s.name)} <small class="mono">${escapeHtml(s.code)}</small></span>
+            <span class="sp-name">${escapeHtml(s.name)} <small class="mono">${escapeHtml(s.code)}</small> ${yTag}</span>
             <span class="sp-metrics mono">
               <strong style="color:${scColor}">${Number(s.compositeScore).toFixed(0)}分</strong>
               <span class="${chgCls}">${formatSigned(s.changePct, 2, "%")}</span>
@@ -189,6 +192,7 @@
   function renderStockAll() {
     if (!state.stockData) return;
     renderOverview();
+    renderAlphaDecision();
     renderFactors();
     renderNewsPanel();
     renderNewsLists();
@@ -196,6 +200,150 @@
     renderGaugeChart();
     renderPriceInstChart();
     renderRevenueChart();
+  }
+
+  // --- Alpha-Seeker V37.4 Risk Chain & Entry/Exit Decision Card ---
+  function renderAlphaDecision() {
+    const ad = state.stockData.alphaDecision;
+    const sec = $("sec-stock-decision");
+    if (!ad) {
+      sec.classList.add("hidden");
+      return;
+    }
+    sec.classList.remove("hidden");
+
+    const yPct = Number(ad.maxExposurePct || 0);
+    $("stockDcsPill").textContent = `DCS ${Number(ad.dcsPct || 0).toFixed(0)}%`;
+
+    const rBadge = $("alphaRatingBadge");
+    rBadge.textContent = ad.finalRating || "--";
+    rBadge.className = `sentiment-badge ${
+      yPct >= 45 ? "bg-up-soft" : yPct === 0 ? "bg-down-soft" : ""
+    }`;
+    if (yPct > 0 && yPct < 45) {
+      rBadge.style.background = "rgba(245, 158, 11, 0.16)";
+      rBadge.style.color = "#fcd34d";
+    } else {
+      rBadge.style.background = "";
+      rBadge.style.color = "";
+    }
+
+    $("alphaExposureBadge").textContent = `建議最高曝險 Y% = ${yPct}%`;
+    $("chainL1Text").textContent = `${ad.l1.status} (${Number(ad.l1.envCoef).toFixed(2)})`;
+    $("chainL2Text").textContent = `${ad.l2.l2Status} (${Number(ad.l2.l2Coef).toFixed(2)})`;
+    $("chainL3Text").textContent = `${ad.l3.fiveInOneScore}/5 (${Number(ad.l3.coef).toFixed(2)})`;
+    $("chainGateText").textContent = `×${Number(ad.gateDiscount).toFixed(2)}`;
+    $("chainResultY").textContent = `${yPct}%`;
+
+    $("tacticalGuidanceText").textContent = ad.tacticalGuidance || "";
+    $("exposureFormulaText").textContent = ad.exposureFormula ? `（${ad.exposureFormula}）` : "";
+
+    // Entry / Exit Plan
+    const ee = ad.entryExit || {};
+    $("eeActionTag").textContent = ad.actionBadge || "--";
+    $("eeEntryZone").textContent = ee.entryZoneText || "--";
+    $("eeAtrInfo").textContent = `ATR(14): ${Number(ee.atr14 || 0).toFixed(2)} 元 · 基準價: ${Number(ee.entryRef || 0).toFixed(2)} 元`;
+
+    $("eeStopPrice").textContent = ee.stopLoss ? `${Number(ee.stopLoss).toFixed(2)} 元` : "--";
+    $("eeStopPct").textContent = formatSigned(ee.stopLossPct, 1, "%");
+    $("eeStopRule").textContent = ee.stopLossRule || "";
+
+    $("eeT1Price").textContent = ee.target1 ? `${Number(ee.target1).toFixed(2)} 元` : "--";
+    $("eeT1Pct").textContent = formatSigned(ee.target1Pct, 1, "%");
+    $("eeT1Rule").textContent = ee.target1Rule || "";
+
+    $("eeT2Price").textContent = ee.target2 ? `${Number(ee.target2).toFixed(2)} 元` : "--";
+    $("eeT2Pct").textContent = formatSigned(ee.target2Pct, 1, "%");
+    $("eeT2Rule").textContent = ee.target2Rule || "";
+
+    const rrEl = $("eeRrVal");
+    rrEl.textContent = `${Number(ee.riskRewardRatio || 0).toFixed(2)}`;
+    rrEl.className = ee.riskRewardRatio >= 1.5 ? "val-up" : "val-down";
+
+    const evEl = $("eeEvVal");
+    evEl.textContent = formatSigned(ee.expectedValuePct, 2, "%");
+    evEl.className = ee.expectedValuePct > 0 ? "val-up" : "val-down";
+
+    if (ee.probs) {
+      $("eeProbsVal").textContent = `${ee.probs.bull}% / ${ee.probs.base}% / ${ee.probs.bear}%`;
+    }
+    $("eeHolderAdvice").textContent = ee.holderAdvice || "";
+    $("eeTrailingRule").textContent = ee.trailingRule ? ` ｜ ${ee.trailingRule}` : "";
+
+    // S2 5-in-1 Boolean Matrix
+    const fiveScore = ad.l3.fiveInOneScore || 0;
+    const fBadge = $("fiveScoreBadge");
+    fBadge.textContent = `${fiveScore}/5 · ${ad.l3.status}`;
+    fBadge.className = `metric-pill mono ${fiveScore >= 4 ? "bg-up-soft" : fiveScore <= 2 ? "bg-down-soft" : ""}`;
+
+    $("fiveInOneList").innerHTML = (ad.l3.fiveInOneItems || [])
+      .map(
+        (it) => `
+        <div class="check-row ${it.passed ? "is-pass" : "is-fail"}">
+          <span class="chk-ico">${it.passed ? "✅" : "❌"}</span>
+          <div class="chk-body">
+            <strong>${escapeHtml(it.name)}</strong>
+            <span>${escapeHtml(it.rule)}</span>
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    // GATE Checks
+    const gBadge = $("gateDiscountBadge");
+    gBadge.textContent = `折扣 ×${Number(ad.gateDiscount).toFixed(2)}`;
+    gBadge.className = `metric-pill mono ${ad.gateDiscount < 1 ? "bg-down-soft" : "bg-up-soft"}`;
+
+    $("gateList").innerHTML = (ad.gates || [])
+      .map(
+        (g) => `
+        <div class="check-row ${g.triggered ? "is-fail" : "is-pass"}">
+          <span class="chk-ico">${g.triggered ? "🛑" : "✅"}</span>
+          <div class="chk-body">
+            <strong>${escapeHtml(g.id)} ${escapeHtml(g.name)}</strong>
+            <span>${escapeHtml(g.detail)}</span>
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    // S3 Bubble Check
+    const bCnt = ad.l3.bubbleCount || 0;
+    const bBadge = $("bubbleScoreBadge");
+    bBadge.textContent = ad.l3.overheatWarning ? `${bCnt}/5 過熱警示 (L3×0.7)` : `${bCnt}/5 正常`;
+    bBadge.className = `metric-pill mono ${ad.l3.overheatWarning ? "bg-down-soft" : ""}`;
+
+    $("bubbleList").innerHTML = (ad.l3.bubbleFlags || [])
+      .map(
+        (bf) => `<span class="bubble-chip ${bf.triggered ? "is-hot" : ""}">${bf.triggered ? "🔥 " : ""}${escapeHtml(bf.name)}</span>`
+      )
+      .join("");
+
+    // S7 Bullwhip
+    const s7 = ad.l2 || {};
+    const s7Badge = $("s7StatusBadge");
+    s7Badge.textContent = s7.l2Status || "--";
+    s7Badge.className = `metric-pill ${
+      s7.l2Coef >= 1.0 ? "bg-up-soft" : s7.l2Coef <= 0.55 ? "bg-down-soft" : ""
+    }`;
+
+    const ppEl = $("s7BullwhipPp");
+    if (s7.available && s7.bullwhipPp !== null && s7.bullwhipPp !== undefined) {
+      ppEl.textContent = `${formatSigned(s7.bullwhipPp, 1, " pp")}`;
+      ppEl.className = `s7-big mono ${s7.bullwhipPp <= -5 ? "val-up" : s7.bullwhipPp > 5 ? "val-down" : "val-flat"}`;
+      $("s7QuarterMeta").textContent = `季報同口徑期別：${s7.quarterDate}（存貨 YoY − 季營收 YoY）`;
+      $("s7InvYoy").textContent = formatSigned(s7.inventoryYoyPct, 1, "%");
+      $("s7RevYoy").textContent = formatSigned(s7.quarterRevYoyPct, 1, "%");
+    } else {
+      ppEl.textContent = s7.isEtf ? "ETF 不適用" : "缺季報";
+      ppEl.className = "s7-big mono val-flat";
+      $("s7QuarterMeta").textContent = s7.isEtf ? "市值型 ETF 無供應鏈存貨結構" : "尚無足夠跨年同季財報數據";
+      $("s7InvYoy").textContent = "--";
+      $("s7RevYoy").textContent = "--";
+    }
+    $("s7L2Coef").textContent = Number(s7.l2Coef || 0.8).toFixed(2);
   }
 
   // --- Overview ---

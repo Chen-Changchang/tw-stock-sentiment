@@ -421,6 +421,195 @@ body {
 
 .chart-price-inst { width: 100%; height: 420px; }
 
+/* Alpha-Seeker L1 Strip (Market Page) */
+.l1-macro-strip {
+  margin-top: 12px;
+  padding: 9px 13px;
+  border-radius: var(--radius-sm);
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.l1-tag { font-weight: 700; color: var(--accent); }
+
+/* Alpha-Seeker V37 Stock Decision Card */
+.decision-card {
+  border-color: rgba(56, 189, 248, 0.3);
+}
+.decision-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.exposure-pill {
+  padding: 5px 13px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+.sp-y {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+  font-weight: 700;
+  margin-left: 3px;
+}
+
+.chain-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(9, 13, 22, 0.6);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  margin-bottom: 12px;
+}
+.chain-node {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 112px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.chain-node.is-result {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.cn-step { font-size: 11px; color: var(--text-secondary); }
+.chain-node strong { font-size: 13.5px; color: var(--text-primary); }
+.chain-node.is-result strong { font-size: 16px; color: var(--accent); }
+.chain-op { font-size: 15px; font-weight: 700; color: var(--text-muted); }
+
+.tactical-banner {
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(245, 158, 11, 0.1);
+  border-left: 3px solid var(--warn);
+  font-size: 13.5px;
+  line-height: 1.55;
+  margin-bottom: 14px;
+}
+.tactical-sub { font-size: 11.5px; color: var(--text-secondary); margin-top: 4px; }
+
+.entry-exit-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.ee-box {
+  background: rgba(9, 13, 22, 0.58);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ee-box.is-entry { border-top: 3px solid var(--accent); }
+.ee-box.is-stop { border-top: 3px solid var(--bear); }
+.ee-box.is-t1 { border-top: 3px solid #f59e0b; }
+.ee-box.is-t2 { border-top: 3px solid var(--bull); }
+.ee-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+.ee-main { font-size: 17px; font-weight: 800; color: var(--text-primary); line-height: 1.35; }
+.ee-box.is-entry .ee-main { font-size: 14px; }
+.ee-sub { font-size: 11.5px; color: var(--text-secondary); line-height: 1.45; }
+
+.ev-holder-strip {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(9, 13, 22, 0.48);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.ev-metrics { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); }
+.ev-metrics strong { font-size: 14px; }
+.holder-advice { font-size: 12.5px; color: #cbd5e1; line-height: 1.55; padding-top: 8px; border-top: 1px dashed var(--border); }
+
+.alpha-checks-grid {
+  display: grid;
+  grid-template-columns: 1.1fr 1.1fr 0.95fr;
+  gap: 14px;
+}
+.alpha-panel {
+  background: rgba(9, 13, 22, 0.5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px;
+}
+.ap-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.ap-head h4 { font-size: 14px; font-weight: 700; }
+
+.check-list { display: flex; flex-direction: column; gap: 7px; }
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.check-row.is-pass { border-color: rgba(34, 197, 94, 0.25); }
+.check-row.is-fail { border-color: rgba(239, 68, 68, 0.28); background: rgba(239, 68, 68, 0.05); }
+.chk-ico { font-size: 13px; line-height: 1.3; flex-shrink: 0; }
+.chk-body { display: flex; flex-direction: column; gap: 1px; }
+.chk-body strong { font-size: 12.5px; color: var(--text-primary); }
+.chk-body span { font-size: 11.5px; color: var(--text-secondary); }
+
+.bubble-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.bubble-chip {
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+.bubble-chip.is-hot {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+  font-weight: 700;
+}
+
+.s7-box { display: flex; flex-direction: column; gap: 10px; }
+.s7-big { font-size: 26px; font-weight: 900; }
+.s7-desc { font-size: 12px; color: var(--text-secondary); }
+.s7-pair {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.s7-pair div {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 6px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.s7-pair span { font-size: 10.5px; color: var(--text-muted); }
+.s7-pair strong { font-size: 13.5px; }
+.s7-hint { font-size: 11.5px; color: var(--text-muted); line-height: 1.5; }
+
 .taiex-ticker {
   display: flex;
   align-items: center;
@@ -1607,6 +1796,11 @@ body {
 
   .chart-price-inst {
     height: 360px;
+  }
+
+  .entry-exit-grid,
+  .alpha-checks-grid {
+    grid-template-columns: 1fr;
   }
 
   .toolbar-right {

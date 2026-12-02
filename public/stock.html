@@ -55,6 +55,7 @@
       <div class="stock-selector-inner">
         <div class="selector-sort-group">
           <select id="stockSortSelect" aria-label="排序方式">
+            <option value="exposure">依建議曝險 Y%</option>
             <option value="score">依情緒高→低</option>
             <option value="default">清單順序</option>
             <option value="change">依漲跌幅</option>
@@ -147,6 +148,133 @@
           <span class="mono" id="stockFormulaText">--</span>
         </div>
       </article>
+    </section>
+
+    <!-- SECTION 1B: ALPHA-SEEKER V37 THREE-LAYER DECISION CHAIN & ENTRY/EXIT PLAN -->
+    <section id="sec-stock-decision" class="card decision-card scroll-anchor">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">🎯 進場／出場紀律決策與 Alpha-Seeker 風控鏈 <span id="stockDcsPill" class="pill-subtle mono">DCS --%</span></h2>
+          <p class="card-subtitle">結合 L1 宏觀環境 × L2 季報長鞭 × L3 五合一布林共振 × GATE 封頂器（方法論參考 MIT 開源 Alpha-Seeker V37）</p>
+        </div>
+        <div class="decision-badges">
+          <span id="alphaRatingBadge" class="sentiment-badge">--</span>
+          <span id="alphaExposureBadge" class="exposure-pill mono">最高曝險 Y% = --%</span>
+        </div>
+      </div>
+
+      <!-- 3-Layer Arbitration Chain Bar -->
+      <div class="chain-bar">
+        <div class="chain-node">
+          <span class="cn-step">L1 宏觀環境</span>
+          <strong id="chainL1Text" class="mono">--</strong>
+        </div>
+        <span class="chain-op">×</span>
+        <div class="chain-node">
+          <span class="cn-step">L2 供應鏈長鞭</span>
+          <strong id="chainL2Text" class="mono">--</strong>
+        </div>
+        <span class="chain-op">×</span>
+        <div class="chain-node">
+          <span class="cn-step">L3 五合一共振</span>
+          <strong id="chainL3Text" class="mono">--</strong>
+        </div>
+        <span class="chain-op">×</span>
+        <div class="chain-node">
+          <span class="cn-step">GATE 閘門折扣</span>
+          <strong id="chainGateText" class="mono">--</strong>
+        </div>
+        <span class="chain-op">=</span>
+        <div class="chain-node is-result">
+          <span class="cn-step">建議部位上限 Y%</span>
+          <strong id="chainResultY" class="mono">--%</strong>
+        </div>
+      </div>
+
+      <div class="tactical-banner">
+        <div><strong>📌 戰術指導（§9.5 紀律字典）：</strong><span id="tacticalGuidanceText">--</span></div>
+        <div class="tactical-sub">※ Y% 指本檔占「你的股票總部位上限」之比例，非總資產比例。<span id="exposureFormulaText" class="mono"></span></div>
+      </div>
+
+      <!-- Entry / Stop-Loss / §5 E1 3-Tranche Exit Cards -->
+      <div class="entry-exit-grid">
+        <div class="ee-box is-entry">
+          <div class="ee-head"><span>📥 進場決策與參考區</span><strong id="eeActionTag" class="mono">--</strong></div>
+          <div id="eeEntryZone" class="ee-main">--</div>
+          <div class="ee-sub mono" id="eeAtrInfo">ATR(14): -- · 參考基準價: --</div>
+        </div>
+        <div class="ee-box is-stop">
+          <div class="ee-head"><span>🛡️ 防守停損點</span><strong id="eeStopPct" class="mono val-down">--%</strong></div>
+          <div id="eeStopPrice" class="ee-main mono">-- 元</div>
+          <div id="eeStopRule" class="ee-sub">--</div>
+        </div>
+        <div class="ee-box is-t1">
+          <div class="ee-head"><span>🎯 第一目標 T1（出 1/3）</span><strong id="eeT1Pct" class="mono val-up">+--%</strong></div>
+          <div id="eeT1Price" class="ee-main mono">-- 元</div>
+          <div id="eeT1Rule" class="ee-sub">--</div>
+        </div>
+        <div class="ee-box is-t2">
+          <div class="ee-head"><span>🚀 第二目標 T2（再出 1/3）</span><strong id="eeT2Pct" class="mono val-up">+--%</strong></div>
+          <div id="eeT2Price" class="ee-main mono">-- 元</div>
+          <div id="eeT2Rule" class="ee-sub">--</div>
+        </div>
+      </div>
+
+      <!-- EV / R:R / Holder Exit Strip -->
+      <div class="ev-holder-strip">
+        <div class="ev-metrics mono">
+          <span>盈虧比 R:R：<strong id="eeRrVal">--</strong></span>
+          <span>淨期望值 EV：<strong id="eeEvVal">--%</strong></span>
+          <span>劇本機率（多/中/空）：<strong id="eeProbsVal">--</strong></span>
+        </div>
+        <div class="holder-advice">
+          <strong>📤 出場與持倉紀律（§5 E1/E2）：</strong>
+          <span id="eeHolderAdvice">--</span>
+          <span id="eeTrailingRule" class="muted"></span>
+        </div>
+      </div>
+
+      <!-- 3-Column Quantitative Checks: S2 5-in-1 | GATE + S3 Bubble | S7 Bullwhip -->
+      <div class="alpha-checks-grid">
+        <div class="alpha-panel">
+          <div class="ap-head">
+            <h4>🚦 S2 五合一純布林矩陣</h4>
+            <span id="fiveScoreBadge" class="metric-pill mono">--/5</span>
+          </div>
+          <div id="fiveInOneList" class="check-list"></div>
+        </div>
+
+        <div class="alpha-panel">
+          <div class="ap-head">
+            <h4>🛡️ GATE 閘門封頂檢核</h4>
+            <span id="gateDiscountBadge" class="metric-pill mono">折扣 ×1.00</span>
+          </div>
+          <div id="gateList" class="check-list"></div>
+
+          <div class="ap-head" style="margin-top:12px;">
+            <h4>🫧 S3 過熱泡沫紅旗</h4>
+            <span id="bubbleScoreBadge" class="metric-pill mono">0/5</span>
+          </div>
+          <div id="bubbleList" class="bubble-chips"></div>
+        </div>
+
+        <div class="alpha-panel">
+          <div class="ap-head">
+            <h4>📦 S7 供應鏈長鞭效應（季報同口徑）</h4>
+            <span id="s7StatusBadge" class="metric-pill">--</span>
+          </div>
+          <div class="s7-box">
+            <div class="s7-big mono" id="s7BullwhipPp">-- pp</div>
+            <div class="s7-desc" id="s7QuarterMeta">最近一季存貨 YoY − 同季營收 YoY</div>
+            <div class="s7-pair mono">
+              <div><span>存貨 YoY</span><strong id="s7InvYoy">--%</strong></div>
+              <div><span>季營收 YoY</span><strong id="s7RevYoy">--%</strong></div>
+              <div><span>L2 係數</span><strong id="s7L2Coef">--</strong></div>
+            </div>
+            <p class="s7-hint">≤ -5pp 正向去化（1.00）；-5~+5pp 中性（0.80）；+5~+15pp 堆積風險（0.55）；&gt;+15pp 重度警戒（0.30）。</p>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- SECTION 2: STOCK BULLISH / BEARISH NEWS -->
@@ -334,7 +462,7 @@
   <footer class="footer">
     <div class="footer-inner">
       <p class="disclaimer">
-        免責聲明：本頁個股數據透過 FinMind（上市／上櫃股價、三大法人、融資融券、月營收）與公開財經新聞自動彙整，並由 Gemini AI 輔助語意評分，僅供研究參考，不構成任何投資建議。欲調整追蹤名單可編輯 <code>scripts/tracked_stocks.json</code>。
+        免責聲明：本頁個股數據透過 FinMind（上市／上櫃股價、三大法人、融資融券、月營收、季報資產負債表與損益表）與公開財經新聞自動彙整，量化風控與三層決策鏈框架參考 MIT 開源專案 <code>LHH76/alpha-seeker-v37</code>，所有進出場價位與建議曝險上限僅供量化紀律研究參考，不構成任何投資建議。
       </p>
     </div>
   </footer>
@@ -343,19 +471,19 @@
   <nav class="mobile-bottom-nav" aria-label="個股手機導覽">
     <a href="#sec-stock-overview" class="mnav-item active" data-target="sec-stock-overview">
       <span class="mnav-ico">🌡️</span>
-      <span>個股總覽</span>
+      <span>總覽</span>
+    </a>
+    <a href="#sec-stock-decision" class="mnav-item" data-target="sec-stock-decision">
+      <span class="mnav-ico">🎯</span>
+      <span>進出場</span>
     </a>
     <a href="#sec-stock-news" class="mnav-item" data-target="sec-stock-news">
       <span class="mnav-ico">📰</span>
-      <span>個股新聞</span>
+      <span>新聞</span>
     </a>
     <a href="#sec-stock-charts" class="mnav-item" data-target="sec-stock-charts">
       <span class="mnav-ico">📈</span>
-      <span>價量法人</span>
-    </a>
-    <a href="#sec-stock-chips" class="mnav-item" data-target="sec-stock-chips">
-      <span class="mnav-ico">💰</span>
-      <span>營收資券</span>
+      <span>價量</span>
     </a>
     <a href="index.html" class="mnav-item">
       <span class="mnav-ico">🌐</span>

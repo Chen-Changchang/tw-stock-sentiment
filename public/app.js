@@ -277,6 +277,19 @@
     }
 
     $("dailySummaryText").textContent = overview.summary || overview.description || "";
+
+    // Alpha-Seeker L1 Macro Strip
+    const l1 = state.data.alphaSeekerL1;
+    if (l1) {
+      const stEl = $("l1StatusVal");
+      stEl.textContent = l1.l1Status || "--";
+      stEl.className = l1.l1Status === "偏多" ? "val-up" : l1.l1Status === "偏空" ? "val-down" : "val-flat";
+      $("l1EnvCoefVal").textContent = Number(l1.envCoef || 0.8).toFixed(2);
+      $("l1DcsVal").textContent = `${Number(l1.dcsPct || 0).toFixed(0)}%`;
+      const vixEl = $("l1VixGateVal");
+      vixEl.textContent = l1.g3VixTriggered ? `G3 觸發 (VIX ${l1.vixValue})` : `G3 通過 (VIX ${l1.vixValue})`;
+      vixEl.className = `mono ${l1.g3VixTriggered ? "val-down" : ""}`;
+    }
   }
 
   // --- 5 Factors ---
