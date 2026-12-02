@@ -1176,12 +1176,88 @@ def finalize_stock_scores(sb: Dict[str, Any], l1_macro: Dict[str, Any]) -> Dict[
     return sb
 
 
+def resolve_new_stock_metadata(code: str, fallback_name: str = "") -> Dict[str, Any]:
+    """Auto-resolve official stock name, sector, and market (TWSE/TPEx) from FinMind TaiwanStockInfo."""
+    is_etf = code.startswith("00")
+    info = {
+        "code": code,
+        "name": fallback_name or code,
+        "sector": "ETF" if is_etf else "台股",
+        "market": "TWSE",
+        "isEtf": is_etf,
+    }
+    try:
+        rows = base.fetch_finmind("TaiwanStockInfo", (NOW_TW - dt.timedelta(days=30)).strftime("%Y-%m-%d"), data_id=code)
+        if rows:
+            latest = rows[-1]
+            if latest.get("stock_name"):
+                info["name"] = str(latest["stock_name"]).strip()
+            if latest.get("industry_category"):
+                cat = str(latest["industry_category"]).strip()
+                if cat and cat != "ETF":
+                    info["sector"] = cat.replace("業", "")
+            mtype = str(latest.get("type", "")).lower()
+            info["market"] = "TPEx" if "tpex" in mtype else "TWSE"
+            if "etf" in str(latest.get("industry_category", "")).lower() or code.startswith("00"):
+                info["isEtf"] = True
+                info["sector"] = "ETF"
+    except Exception as e:
+        print(f"[警告] FinMind 查詢新個股 {code} 基本資料失敗: {e}")
+    return info
+
+
+def apply_tracked_stocks_override(tracked: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    If TRACKED_STOCKS_OVERRIDE env var is provided (from web UI 'Manage Stocks' dispatch),
+    update scripts/tracked_stocks.json cleanly while preserving existing metadata and resolving new codes.
+    """
+    override_raw = os.environ.get("TRACKED_STOCKS_OVERRIDE", "").strip()
+    if not override_raw:
+        return tracked
+
+    print(f"[追蹤清單更新] 收到前端傳入新清單: {override_raw}")
+    existing_map = {str(item["code"]).upper(): item for item in tracked}
+
+    # Parse comma-separated codes or "code:name" pairs (e.g. "2330,2317,8299:群聯")
+    new_list: List[Dict[str, Any]] = []
+    seen = set()
+    for token in re.split(r"[,;\s]+", override_raw):
+        token = token.strip()
+        if not token:
+            continue
+        if ":" in token:
+            raw_code, raw_name = token.split(":", 1)
+        else:
+            raw_code, raw_name = token, ""
+        code = re.sub(r"[^0-9A-Za-z]", "", raw_code).upper()
+        if not re.match(r"^\d{4,6}[A-Z]?$", code) or code in seen:
+            continue
+        seen.add(code)
+        if code in existing_map:
+            new_list.append(existing_map[code])
+        else:
+            meta = resolve_new_stock_metadata(code, raw_name.strip())
+            print(f"[新增個股] {meta['code']} {meta['name']} ({meta['sector']} / {meta['market']})")
+            new_list.append(meta)
+        if len(new_list) >= 20:
+            break
+
+    if not new_list:
+        print("[警告] 新清單解析為空，維持原清單不變")
+        return tracked
+
+    TRACKED_PATH.write_text(json.dumps(new_list, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"[OK] 已將新追蹤清單（共 {len(new_list)} 檔）寫入 {TRACKED_PATH}")
+    return new_list
+
+
 def main() -> int:
-    print(f"=== 開始抓取 13 檔個股＋Alpha-Seeker V37 風控與進出場決策 ({NOW_TW.strftime('%Y-%m-%d %H:%M:%S')} TST) ===")
+    print(f"=== 開始抓取個股＋Alpha-Seeker V37 風控與進出場決策 ({NOW_TW.strftime('%Y-%m-%d %H:%M:%S')} TST) ===")
     l1_macro = load_market_l1()
     print(f"[L1 宏觀封包] 狀態={l1_macro['l1Status']} | 環境係數={l1_macro['envCoef']} | VIX={l1_macro['vixValue']}")
 
     tracked = json.loads(TRACKED_PATH.read_text(encoding="utf-8"))
+    tracked = apply_tracked_stocks_override(tracked)
     bundles: List[Dict[str, Any]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         future_map = {pool.submit(fetch_one_stock, spec): idx for idx, spec in enumerate(tracked)}
@@ -1198,6 +1274,13 @@ def main() -> int:
     print(f"[OK] 個股 Gemini AI 語意分析: model={used_model or 'lexicon'} ({rated_count}/{len(bundles)} 檔)")
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    active_codes = {sb["meta"]["code"] for sb in bundles}
+    for old_file in OUT_DIR.glob("*.json"):
+        if old_file.name != "index.json" and old_file.stem not in active_codes:
+            try:
+                old_file.unlink()
+            except Exception:
+                pass
     index_items = []
     for sb in bundles:
         final = finalize_stock_scores(sb, l1_macro)

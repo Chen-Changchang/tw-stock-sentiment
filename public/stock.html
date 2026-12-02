@@ -60,6 +60,9 @@
             <option value="default">清單順序</option>
             <option value="change">依漲跌幅</option>
           </select>
+          <button id="manageStocksBtn" type="button" class="btn-manage-stocks" title="新增或移除追蹤個股">
+            ⚙️ 管理個股
+          </button>
         </div>
         <div id="stockPillStrip" class="stock-pill-strip" role="tablist" aria-label="精選追蹤個股清單">
           <div class="global-pill">載入 13 檔精選個股...</div>
@@ -466,6 +469,43 @@
       </p>
     </div>
   </footer>
+
+  <!-- Manage Tracked Stocks Modal -->
+  <div id="manageStocksModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="manageStocksTitle">
+    <div class="modal-backdrop" id="manageStocksBackdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="manageStocksTitle">⚙️ 管理追蹤個股清單 <span id="draftStockCountPill" class="pill-subtle mono">0 / 20</span></h3>
+        <button id="closeManageStocksBtn" type="button" class="btn-close" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="rac-desc" style="margin-bottom:10px;">
+          自由新增或移除任意台灣上市／上櫃個股或 ETF（最多 20 檔）。按下儲存後會透過 GitHub Actions 永久更新追蹤名單、自動查詢新股產業與財報並同步部署到網站！
+        </p>
+
+        <div class="manage-add-row">
+          <input id="addTrackedInput" type="text" list="allTwStocksDatalist" placeholder="輸入代號或股名（例：8299、廣達、00878）..." autocomplete="off" />
+          <datalist id="allTwStocksDatalist"></datalist>
+          <button id="addDraftStockBtn" type="button" class="btn-primary">＋ 新增</button>
+        </div>
+        <div id="manageStocksError" class="manage-error hidden"></div>
+
+        <div id="draftStocksList" class="draft-stocks-list"></div>
+
+        <div id="manageTokenInlineBox" class="token-setup-box hidden" style="margin-top:12px;">
+          <label for="manageGhTokenInput" class="input-label">本瀏覽器尚未儲存 GitHub Token（貼一次即可與大盤頁共用）：</label>
+          <div class="token-input-row">
+            <input id="manageGhTokenInput" type="password" placeholder="貼上 github_pat_..." autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="manage-modal-footer">
+          <span id="manageTokenHint" class="muted small">使用現有 GitHub Token，免變更權限</span>
+          <button id="saveTrackedStocksBtn" type="button" class="btn-primary">💾 儲存並立即更新雲端個股</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Mobile Bottom Navigation -->
   <nav class="mobile-bottom-nav" aria-label="個股手機導覽">

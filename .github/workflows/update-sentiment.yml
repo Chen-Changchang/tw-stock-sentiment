@@ -11,8 +11,14 @@ on:
     - cron: "47 8 * * 1-5"
     # 21:37 融資與晚間輿情（大盤融資餘額、晚間新聞、PTT 股版盤後風向）
     - cron: "37 13 * * 1-5"
-  # 允許在 GitHub Actions 頁面隨時點擊「Run workflow」手動立即更新
+  # 允許在 GitHub Actions 頁面或儀表板「↻ 更新 / ⚙️ 管理個股」按鈕手動觸發
   workflow_dispatch:
+    inputs:
+      tracked_stocks:
+        description: "Optional comma-separated stock codes (e.g. 2330,2317,8299) to update scripts/tracked_stocks.json"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -41,6 +47,8 @@ jobs:
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           # 可選：若要將 FinMind 免費額度從 300 次/時提升到 600 次/時，可於 Secrets 新增 FINMIND_TOKEN
           FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
+          # 由前端「⚙️ 管理個股」傳入的最新追蹤代號清單（留空則維持現有 tracked_stocks.json）
+          TRACKED_STOCKS_OVERRIDE: ${{ github.event.inputs.tracked_stocks }}
         run: |
           python scripts/fetch_tw_market.py
           python scripts/fetch_tw_stocks.py
@@ -53,10 +61,10 @@ jobs:
           channelId: live
           projectId: tw-stock-pulse-app
 
-      - name: Save daily sentiment snapshot for next-day comparison
+      - name: Save daily sentiment snapshot and tracked stock list
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/data/last-snapshot.json
-          git diff --cached --quiet || git commit -m "chore: update sentiment snapshot [skip ci]"
+          git add public/data/last-snapshot.json scripts/tracked_stocks.json
+          git diff --cached --quiet || git commit -m "chore: update sentiment snapshot and tracked stocks [skip ci]"
           git push || true

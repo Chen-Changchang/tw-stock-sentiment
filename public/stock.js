@@ -8,6 +8,8 @@
 
   const state = {
     indexData: null,
+    stockLookup: {},
+    draftStocks: [],
     currentCode: null,
     stockData: null,
     sortBy: "exposure",
@@ -897,20 +899,26 @@
     return new Promise((r) => setTimeout(r, ms));
   }
 
-  async function handleStockManualRefresh() {
+  async function handleStockManualRefresh(trackedStocksOverride = null, focusCodeAfter = null) {
     if (state.isUpdating) return;
     const token = (localStorage.getItem(GH_TOKEN_KEY) || "").trim();
     if (!token) {
       setUpdateBar(
         "error",
-        "尚未於本瀏覽器設定 GitHub Token，請先到大盤首頁點「↻ 更新」設定一次即可共用！",
+        "尚未於本瀏覽器設定 GitHub Token，請先到大盤首頁點「↻ 更新」設定一次，或在「⚙️ 管理個股」貼上即可共用！",
         "index.html"
       );
       return;
     }
 
     setRefreshBusy(true);
-    setUpdateBar("loading", "正在觸發 GitHub Actions 同步更新大盤與全部 13 檔個股...");
+    const isListUpdate = Boolean(trackedStocksOverride);
+    setUpdateBar(
+      "loading",
+      isListUpdate
+        ? "正在送出新的追蹤個股清單至 GitHub Actions..."
+        : "正在觸發 GitHub Actions 同步更新大盤與全部精選個股..."
+    );
     const startMs = Date.now();
     const prevUpd = state.indexData?.updatedAt || "";
     const headers = {
@@ -919,16 +927,25 @@
       "X-GitHub-Api-Version": "2022-11-28",
     };
 
+    const dispatchBody = isListUpdate
+      ? { ref: "main", inputs: { tracked_stocks: trackedStocksOverride } }
+      : { ref: "main" };
+
     try {
       const r = await fetch(
         `https://api.github.com/repos/${GH_REPO}/actions/workflows/${GH_WORKFLOW}/dispatches`,
-        { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ ref: "main" }) }
+        { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(dispatchBody) }
       );
-      if (!r.ok) throw new Error(`觸發失敗（HTTP ${r.status}），請確認 Token 權限`);
-      setUpdateBar("loading", "已送出更新指令，雲端正在抓取大盤＋13 檔個股與 Gemini AI 評分（約 45–65 秒）...");
+      if (!r.ok) throw new Error(`觸發失敗（HTTP ${r.status}），請確認 Token 具備 Actions: Read and write 權限`);
+      setUpdateBar(
+        "loading",
+        isListUpdate
+          ? "新清單已送出！雲端正在自動查詢新個股財報／籌碼／AI 新聞並部署（約 55–80 秒）..."
+          : "已送出更新指令，雲端正在抓取大盤＋全部個股與 Gemini AI 評分（約 50–70 秒）..."
+      );
 
       let matchedRun = null;
-      for (let i = 1; i <= 40; i++) {
+      for (let i = 1; i <= 48; i++) {
         await sleep(5000);
         const rr = await fetch(
           `https://api.github.com/repos/${GH_REPO}/actions/workflows/${GH_WORKFLOW}/runs?per_page=5&t=${Date.now()}`,
@@ -942,16 +959,36 @@
 
         if (!matchedRun) continue;
         if (matchedRun.status === "in_progress") {
-          setUpdateBar("loading", `雲端抓取與部署進行中（${i * 5} 秒）...`, matchedRun.html_url);
+          setUpdateBar("loading", `雲端抓取、AI 評分與部署進行中（${i * 5} 秒）...`, matchedRun.html_url);
         } else if (matchedRun.status === "completed") {
           if (matchedRun.conclusion === "success") {
-            setUpdateBar("loading", "部署完成！正在刷新最新個股資料...", matchedRun.html_url);
-            for (let k = 0; k < 4; k++) {
+            setUpdateBar("loading", "部署完成！正在刷新最新個股清單與數據...", matchedRun.html_url);
+            for (let k = 0; k < 5; k++) {
               await sleep(2200);
-              await loadIndexAndInitialStock();
-              if (state.indexData?.updatedAt && state.indexData.updatedAt !== prevUpd) break;
+              const res = await fetch(`data/stocks/index.json?t=${Date.now()}`, { cache: "no-store" });
+              if (res.ok) {
+                const fresh = await res.json();
+                if (fresh.updatedAt && fresh.updatedAt !== prevUpd) {
+                  state.indexData = fresh;
+                  break;
+                }
+              }
             }
-            setUpdateBar("success", `✅ 全部 13 檔個股已更新至最新（${state.indexData?.updatedAtDisplay || "剛剛"}）`, matchedRun.html_url);
+            const codes = (state.indexData?.stocks || []).map((s) => s.code);
+            const nextCode =
+              focusCodeAfter && codes.includes(focusCodeAfter)
+                ? focusCodeAfter
+                : codes.includes(state.currentCode)
+                  ? state.currentCode
+                  : (codes[0] || "2330");
+            $("stockUpdatedAt").textContent = `更新：${state.indexData?.updatedAtDisplay || ""}`;
+            renderSelectorStrip();
+            await selectStock(nextCode, true);
+            setUpdateBar(
+              "success",
+              `✅ 已完成更新（共 ${codes.length} 檔個股 · ${state.indexData?.updatedAtDisplay || "剛剛"}）`,
+              matchedRun.html_url
+            );
             setRefreshBusy(false);
             return;
           }
@@ -965,6 +1002,174 @@
     } finally {
       setRefreshBusy(false);
     }
+  }
+
+  // --- Manage Tracked Stocks Modal (Add / Remove & Sync to Cloud) ---
+  async function loadStockLookupForAutocomplete() {
+    try {
+      const res = await fetch(`data/market-sentiment.json?t=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const m = await res.json();
+      state.stockLookup = m.stockLookup || {};
+      const dl = $("allTwStocksDatalist");
+      dl.innerHTML = Object.entries(state.stockLookup)
+        .slice(0, 1400)
+        .map(([code, info]) => `<option value="${escapeHtml(code)} ${escapeHtml(info.name)}"></option>`)
+        .join("");
+    } catch (_) {}
+  }
+
+  function showManageError(msg) {
+    const el = $("manageStocksError");
+    if (!msg) {
+      el.classList.add("hidden");
+      el.textContent = "";
+    } else {
+      el.classList.remove("hidden");
+      el.textContent = msg;
+    }
+  }
+
+  function renderDraftStocksList() {
+    $("draftStockCountPill").textContent = `${state.draftStocks.length} / 20 檔`;
+    const listEl = $("draftStocksList");
+    if (!state.draftStocks.length) {
+      listEl.innerHTML = `<div class="empty-state">至少需保留 1 檔追蹤個股</div>`;
+      return;
+    }
+    listEl.innerHTML = state.draftStocks
+      .map(
+        (s) => `
+        <div class="draft-stock-row ${s.isNew ? "is-new" : ""}">
+          <div class="dsr-info">
+            <strong class="mono">${escapeHtml(s.code)}</strong>
+            <span>${escapeHtml(s.name || s.code)}</span>
+            ${s.sector ? `<small class="muted">${escapeHtml(s.sector)}</small>` : ""}
+            ${s.isNew ? `<span class="badge-local">待雲端抓取</span>` : ""}
+          </div>
+          <button type="button" class="btn-remove-stock" data-remove-draft="${escapeHtml(s.code)}">移除</button>
+        </div>
+      `
+      )
+      .join("");
+
+    listEl.querySelectorAll("[data-remove-draft]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (state.draftStocks.length <= 1) {
+          showManageError("至少需保留 1 檔個股。");
+          return;
+        }
+        const code = btn.getAttribute("data-remove-draft");
+        state.draftStocks = state.draftStocks.filter((x) => x.code !== code);
+        showManageError("");
+        renderDraftStocksList();
+      });
+    });
+  }
+
+  function openManageStocksModal() {
+    state.draftStocks = (state.indexData?.stocks || []).map((s) => ({
+      code: s.code,
+      name: s.name,
+      sector: s.sector || "",
+      isNew: false,
+    }));
+    showManageError("");
+    $("addTrackedInput").value = "";
+    const hasToken = Boolean((localStorage.getItem(GH_TOKEN_KEY) || "").trim());
+    $("manageTokenInlineBox").classList.toggle("hidden", hasToken);
+    $("manageTokenHint").textContent = hasToken
+      ? "✓ 已偵測本機 GitHub Token，儲存後直接雲端更新"
+      : "請先貼上 GitHub Token（與大盤頁共用）";
+    renderDraftStocksList();
+    $("manageStocksModal").classList.remove("hidden");
+  }
+
+  function addDraftStockFromInput() {
+    const raw = $("addTrackedInput").value.trim();
+    if (!raw) return;
+    if (state.draftStocks.length >= 20) {
+      showManageError("為維持雲端免費 API 額度與更新速度，追蹤名單上限為 20 檔；請先移除一檔再新增。");
+      return;
+    }
+
+    let code = "";
+    let name = "";
+    const firstToken = raw.split(/\s+/)[0].toUpperCase();
+    if (/^\d{4,6}[A-Z]?$/.test(firstToken)) {
+      code = firstToken;
+      name = state.stockLookup[code]?.name || raw.split(/\s+/).slice(1).join(" ") || "";
+    } else {
+      // Search by Chinese stock name in stockLookup
+      for (const [c, info] of Object.entries(state.stockLookup)) {
+        if (info.name === raw || info.name.includes(raw)) {
+          code = c;
+          name = info.name;
+          break;
+        }
+      }
+    }
+
+    if (!code) {
+      showManageError("找不到該股名（上櫃股票請直接輸入 4 碼數字代號，例如 8299、6223，系統會自動向 FinMind 查詢股名）。");
+      return;
+    }
+    if (state.draftStocks.some((x) => x.code === code)) {
+      showManageError(`${code} ${name} 已經在追蹤清單中囉！`);
+      return;
+    }
+
+    state.draftStocks.unshift({
+      code,
+      name: name || `${code}（雲端自動查名）`,
+      sector: "",
+      isNew: true,
+    });
+    $("addTrackedInput").value = "";
+    showManageError("");
+    renderDraftStocksList();
+  }
+
+  function bindManageStocksEvents() {
+    const modal = $("manageStocksModal");
+    $("manageStocksBtn").addEventListener("click", openManageStocksModal);
+    $("closeManageStocksBtn").addEventListener("click", () => modal.classList.add("hidden"));
+    $("manageStocksBackdrop").addEventListener("click", () => modal.classList.add("hidden"));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") modal.classList.add("hidden");
+    });
+
+    $("addDraftStockBtn").addEventListener("click", addDraftStockFromInput);
+    $("addTrackedInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addDraftStockFromInput();
+      }
+    });
+
+    $("saveTrackedStocksBtn").addEventListener("click", () => {
+      if (!state.draftStocks.length) {
+        showManageError("追蹤清單不可為空。");
+        return;
+      }
+      let token = (localStorage.getItem(GH_TOKEN_KEY) || "").trim();
+      if (!token) {
+        token = $("manageGhTokenInput").value.trim();
+        if (!token) {
+          showManageError("請先貼上你的 GitHub Token（與大盤頁手動更新同一串）才能觸發雲端儲存與更新。");
+          $("manageGhTokenInput").focus();
+          return;
+        }
+        try {
+          localStorage.setItem(GH_TOKEN_KEY, token);
+        } catch (_) {}
+      }
+
+      const newlyAdded = state.draftStocks.find((s) => s.isNew);
+      const overrideStr = state.draftStocks.map((s) => s.code).join(",");
+      modal.classList.add("hidden");
+      handleStockManualRefresh(overrideStr, newlyAdded ? newlyAdded.code : null);
+    });
   }
 
   function setupMobileScrollSpy() {
@@ -986,8 +1191,9 @@
 
   function bindEvents() {
     $("paletteToggleBtn").addEventListener("click", () => applyPalette(state.palette === "tw" ? "us" : "tw"));
-    $("stockRefreshBtn").addEventListener("click", handleStockManualRefresh);
+    $("stockRefreshBtn").addEventListener("click", () => handleStockManualRefresh());
     $("dismissUpdateBarBtn").addEventListener("click", () => $("updateProgressBar").classList.add("hidden"));
+    bindManageStocksEvents();
 
     $("stockSortSelect").addEventListener("change", (e) => {
       state.sortBy = e.target.value;
@@ -1032,5 +1238,6 @@
     syncNewsTabsUI();
     bindEvents();
     loadIndexAndInitialStock();
+    loadStockLookupForAutocomplete();
   });
 })();
