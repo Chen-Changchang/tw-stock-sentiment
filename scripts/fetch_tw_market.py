@@ -73,7 +73,7 @@ def http_get_text(url: str, timeout: int = 18, headers: Optional[Dict[str, str]]
 
 
 def http_get_json(url: str, timeout: int = 18) -> Any:
-    return json.loads(http_get_text(url, timeout=timeout))
+    return json.loads(http_get_text(url, timeout=timeout).lstrip("\ufeff"))
 
 
 def safe_float(val: Any, default: float = 0.0) -> float:
