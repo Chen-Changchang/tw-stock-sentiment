@@ -37,6 +37,8 @@ jobs:
         env:
           # 加入免費 Google AI Studio GEMINI_API_KEY 即可自動啟用 FinGPT 風格 AI 語意情緒評分與事件去重
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # 可選：於 GitHub Repository Variables 設定 GEMINI_MODEL 可指定任何特定模型（留空則自動選最新 Flash）
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           # 可選：若要將 FinMind 免費額度從 300 次/時提升到 600 次/時，可於 Secrets 新增 FINMIND_TOKEN
           FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
         run: python scripts/fetch_tw_market.py

@@ -23,6 +23,7 @@ import os
 import re
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -971,43 +972,68 @@ def fetch_ptt_stock(pages: int = 4) -> Tuple[Dict[str, Any], str]:
 # ---------------------------------------------------------------------------
 
 def discover_gemini_flash_models(api_key: str) -> List[str]:
-    preferred: List[str] = []
+    """
+    Dynamically discover the newest available Gemini Flash / Lite text models for this API key,
+    putting optional GEMINI_MODEL override first, followed by highest-version Flash models and
+    reliable Lite fallbacks.
+    """
+    ordered: List[str] = []
+    seen = set()
+
+    def add_model(m: str) -> None:
+        m = (m or "").strip().replace("models/", "")
+        if m and m not in seen:
+            seen.add(m)
+            ordered.append(m)
+
     env_model = os.environ.get("GEMINI_MODEL", "").strip()
     if env_model:
-        preferred.append(env_model.replace("models/", ""))
-    preferred.extend([
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
-        "gemini-3-flash",
-        "gemini-3.5-flash",
-    ])
-    # Also dynamically query available models as fallback if static list misses newer IDs
+        add_model(env_model)
+
+    # 1. Dynamically query available models on this key so newest generations are picked automatically
+    exclude_tokens = ("tts", "image", "imagen", "veo", "embedding", "aqa", "audio", "robotics", "computer-use", "live")
     try:
         listing = http_get_json(
             f"https://generativelanguage.googleapis.com/v1beta/models?key={urllib.parse.quote(api_key)}",
             timeout=12,
         )
-        dynamic_flash = []
+        discovered: List[Tuple[Tuple[int, int, int, int], str]] = []
         for m in listing.get("models", []) or []:
             name = str(m.get("name", "")).replace("models/", "")
+            low = name.lower()
             methods = m.get("supportedGenerationMethods", []) or []
-            if "generateContent" in methods and "flash" in name.lower() and "tts" not in name.lower() and "image" not in name.lower():
-                dynamic_flash.append(name)
-        # Prefer stable non-exp flash models, newest version first
-        dynamic_flash.sort(key=lambda x: ("exp" in x or "preview" in x, x), reverse=False)
-        for dm in dynamic_flash:
-            if dm not in preferred:
-                preferred.append(dm)
-    except Exception:
-        pass
-    # Deduplicate preserving order
-    seen = set()
-    ordered = []
-    for m in preferred:
-        if m and m not in seen:
-            seen.add(m)
-            ordered.append(m)
+            if "generateContent" not in methods:
+                continue
+            if any(tok in low for tok in exclude_tokens):
+                continue
+            # Prioritize Flash & Lite families (fast, generous free tier)
+            if "flash" not in low and "lite" not in low:
+                continue
+            ver_m = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
+            major = int(ver_m.group(1)) if ver_m else 0
+            minor = int(ver_m.group(2)) if (ver_m and ver_m.group(2)) else 0
+            is_not_lite = 0 if "lite" in low else 1
+            is_stable = 0 if ("exp" in low or "preview" in low or "latest" in low) else 1
+            discovered.append(((major, minor, is_not_lite, is_stable), name))
+
+        # Sort highest version first, standard flash before flash-lite, stable before preview
+        discovered.sort(key=lambda x: x[0], reverse=True)
+        for _rank, name in discovered:
+            add_model(name)
+    except Exception as e:
+        print(f"[警告] Gemini 動態模型清單查詢失敗，改用內建優先順序: {e}")
+
+    # 2. Static fallback candidates (newest first)
+    for fallback in (
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+    ):
+        add_model(fallback)
+
     return ordered
 
 
@@ -1270,26 +1296,41 @@ def enrich_with_gemini_fingpt(
     used_model = None
     last_err = None
 
-    for model_name in models[:5]:
+    for model_name in models[:6]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={urllib.parse.quote(api_key)}"
-        try:
-            resp = http_post_json(url, payload, timeout=55)
-            candidates = resp.get("candidates") or []
-            if not candidates:
-                raise RuntimeError("Gemini 回傳空 candidates")
-            parts = candidates[0].get("content", {}).get("parts", [])
-            raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-            ai_json = extract_json_object(raw_text)
-            used_model = model_name
+        stop_all = False
+        # Retry transient 503/500/timeout once after 3.5s before stepping down to next fallback model
+        for attempt in range(2):
+            try:
+                resp = http_post_json(url, payload, timeout=60)
+                candidates = resp.get("candidates") or []
+                if not candidates:
+                    raise RuntimeError("Gemini 回傳空 candidates")
+                parts = candidates[0].get("content", {}).get("parts", [])
+                raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+                ai_json = extract_json_object(raw_text)
+                used_model = model_name
+                break
+            except urllib.error.HTTPError as he:
+                last_err = f"HTTP {he.code} ({model_name})"
+                print(f"[警告] Gemini {model_name} 第 {attempt + 1} 次失敗: {last_err}")
+                if he.code in (401, 403):
+                    stop_all = True
+                    break
+                if he.code in (500, 503) and attempt == 0:
+                    time.sleep(3.5)
+                    continue
+                # For 404 (not found) or 429 (quota on this model), step directly to next candidate model
+                break
+            except Exception as e:
+                last_err = f"{model_name}: {e}"
+                print(f"[警告] Gemini {model_name} 第 {attempt + 1} 次失敗: {e}")
+                if attempt == 0:
+                    time.sleep(2.5)
+                    continue
+                break
+        if ai_json or stop_all:
             break
-        except urllib.error.HTTPError as he:
-            last_err = f"HTTP {he.code} ({model_name})"
-            print(f"[警告] Gemini {model_name} 呼叫失敗: {last_err}")
-            if he.code in (401, 403):
-                break  # Invalid key, no point trying other models
-        except Exception as e:
-            last_err = f"{model_name}: {e}"
-            print(f"[警告] Gemini {model_name} 失敗: {e}")
 
     if not ai_json or not used_model:
         return news_info, ptt_info, {
