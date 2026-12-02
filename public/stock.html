@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-palette="tw">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d16" />
+  <title>TW PULSE｜台股個股情緒與籌碼儀表板</title>
+  <meta name="description" content="台股精選個股情緒與籌碼儀表板：整合 Gemini AI 個股利多／利空新聞占比、60 日股價均線、三大法人張數、資券餘額與近 12 個月營收年增率 YoY。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+TC:wght@400;500;600;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" defer></script>
+  <script src="stock.js" defer></script>
+</head>
+<body>
+  <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
+
+  <!-- TOP HEADER -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true"><span>TW</span></div>
+        <div class="brand-text">
+          <h1 class="brand-title">TW PULSE <span class="brand-sub">台股個股情緒儀表板</span></h1>
+          <div class="brand-meta">
+            <span class="live-dot"></span>
+            <span id="stockUpdatedAt">載入個股精選池中...</span>
+            <span class="meta-divider hide-mobile">·</span>
+            <span id="stockAiBadge" class="engine-pill">詞典模式</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <nav class="page-switcher" aria-label="頁面切換">
+          <a href="index.html" class="page-switch-btn">📊 大盤情緒</a>
+          <a href="stock.html" class="page-switch-btn active">🔍 個股診斷</a>
+        </nav>
+        <div class="topbar-btns">
+          <button id="stockRefreshBtn" class="btn-refresh" type="button" title="透過 GitHub Actions 手動更新大盤與全部個股">
+            <span class="refresh-ico" id="stockRefreshIcon">↻</span>
+            <span id="stockRefreshText">更新</span>
+          </button>
+          <button id="paletteToggleBtn" class="btn-ghost" type="button">
+            <span id="paletteToggleLabel">紅漲綠跌</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 13-Stock Horizontal Selector Strip -->
+    <div class="stock-selector-wrap">
+      <div class="stock-selector-inner">
+        <div class="selector-sort-group">
+          <select id="stockSortSelect" aria-label="排序方式">
+            <option value="score">依情緒高→低</option>
+            <option value="default">清單順序</option>
+            <option value="change">依漲跌幅</option>
+          </select>
+        </div>
+        <div id="stockPillStrip" class="stock-pill-strip" role="tablist" aria-label="精選追蹤個股清單">
+          <div class="global-pill">載入 13 檔精選個股...</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="statusBanner" class="status-banner hidden" role="alert"></div>
+    <div id="updateProgressBar" class="update-progress-bar hidden" role="status" aria-live="polite">
+      <div class="upb-left">
+        <span class="upb-spinner"></span>
+        <span id="updateProgressText">準備觸發雲端資料更新...</span>
+      </div>
+      <div class="upb-actions">
+        <a id="updateRunLink" class="upb-link hidden" href="https://github.com/Chen-Changchang/tw-stock-sentiment/actions" target="_blank" rel="noopener noreferrer">查看紀錄 ↗</a>
+        <button id="dismissUpdateBarBtn" type="button" class="upb-close" aria-label="關閉提示">✕</button>
+      </div>
+    </div>
+
+    <!-- SECTION 1: STOCK HERO OVERVIEW + 5 FACTORS -->
+    <section id="sec-stock-overview" class="grid-hero scroll-anchor">
+      <article class="card hero-gauge-card">
+        <div class="stock-hero-head">
+          <div>
+            <div class="stock-title-row">
+              <h2 id="stockTitleName" class="stock-big-name">--</h2>
+              <span id="stockCodePill" class="pill-subtle mono">----</span>
+              <span id="stockSectorPill" class="badge-local">--</span>
+              <span id="stockMarketPill" class="pill-subtle mono">--</span>
+            </div>
+            <div class="stock-price-hero mono">
+              <strong id="stockCloseVal">--</strong>
+              <span id="stockChangeBadge" class="ticker-change">--</span>
+              <span id="stockPriceDate" class="muted small">收盤 --</span>
+            </div>
+          </div>
+          <span id="stockSentimentBadge" class="sentiment-badge">--</span>
+        </div>
+
+        <div class="gauge-wrap">
+          <div id="stockGaugeChart" class="chart-gauge"></div>
+        </div>
+
+        <!-- Quick Tech Pills -->
+        <div class="tech-pills-grid mono">
+          <div class="tech-pill"><span>MA5</span><strong id="valMa5">--</strong></div>
+          <div class="tech-pill"><span>MA20</span><strong id="valMa20">--</strong></div>
+          <div class="tech-pill"><span>MA60</span><strong id="valMa60">--</strong></div>
+          <div class="tech-pill"><span>RSI14</span><strong id="valRsi">--</strong></div>
+          <div class="tech-pill"><span>量能比</span><strong id="valVolRatio">--x</strong></div>
+        </div>
+
+        <!-- AI Key Bull vs Bear Points (Shown when AI enabled) -->
+        <div id="stockAiPoints" class="ai-points-grid hidden">
+          <div class="ai-point-box is-bull">
+            <span class="ap-label is-bull-text">🔴 核心利多支撐</span>
+            <p id="aiBullPointText">--</p>
+          </div>
+          <div class="ai-point-box is-bear">
+            <span class="ap-label is-bear-text">🟢 核心風險警戒</span>
+            <p id="aiBearPointText">--</p>
+          </div>
+        </div>
+
+        <div class="summary-box">
+          <div class="summary-label" id="stockSummaryLabel">個股情緒綜合判讀</div>
+          <p id="stockSummaryText" class="summary-text">載入中...</p>
+        </div>
+      </article>
+
+      <article class="card factors-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">個股五維情緒因子拆解</h2>
+            <p class="card-subtitle">新聞情緒、三大法人、技術價量、月營收與資券籌碼加權評分</p>
+          </div>
+          <span class="pill-subtle">個股深度模型</span>
+        </div>
+
+        <div id="stockFactorList" class="factor-list"></div>
+
+        <div class="factor-footer-note">
+          <span>總分拆解：</span>
+          <span class="mono" id="stockFormulaText">--</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- SECTION 2: STOCK BULLISH / BEARISH NEWS -->
+    <section id="sec-stock-news" class="card news-hub-card scroll-anchor">
+      <div class="card-header news-hub-header">
+        <div>
+          <h2 class="card-title" id="stockNewsTitle">個股利多／利空新聞列表與情緒概估占比</h2>
+          <p class="card-subtitle" id="stockNewsSub">近 10 日個股專屬財經報導多空語意辨識</p>
+        </div>
+        <div class="share-mode-switch" role="tablist">
+          <button type="button" class="mode-btn active" data-share-mode="weighted">強度加權占比</button>
+          <button type="button" class="mode-btn" data-share-mode="count">新聞則數占比</button>
+        </div>
+      </div>
+
+      <div class="news-ratio-panel">
+        <div class="ratio-stats-row">
+          <div class="ratio-stat is-bull">
+            <span class="stat-dot"></span>
+            <span class="stat-name">利多占比</span>
+            <strong id="bullSharePct" class="stat-pct mono">--%</strong>
+            <span id="bullCountSub" class="stat-sub mono">(-- 則)</span>
+          </div>
+          <div class="ratio-stat is-neutral">
+            <span class="stat-dot"></span>
+            <span class="stat-name">中性觀望</span>
+            <strong id="neutralSharePct" class="stat-pct mono">--%</strong>
+            <span id="neutralCountSub" class="stat-sub mono">(-- 則)</span>
+          </div>
+          <div class="ratio-stat is-bear">
+            <span class="stat-dot"></span>
+            <span class="stat-name">利空占比</span>
+            <strong id="bearSharePct" class="stat-pct mono">--%</strong>
+            <span id="bearCountSub" class="stat-sub mono">(-- 則)</span>
+          </div>
+          <div class="ratio-net-box">
+            <span class="net-label">個股新聞淨情緒</span>
+            <strong id="netSentimentValue" class="net-value mono">--</strong>
+          </div>
+        </div>
+        <div class="split-bar">
+          <div id="splitBarBull" class="split-seg seg-bull" style="width: 33%"></div>
+          <div id="splitBarNeutral" class="split-seg seg-neutral" style="width: 34%"></div>
+          <div id="splitBarBear" class="split-seg seg-bear" style="width: 33%"></div>
+        </div>
+      </div>
+
+      <div class="news-toolbar">
+        <div class="toolbar-right" style="width:100%;justify-content:flex-end;">
+          <div class="news-view-tabs" role="tablist">
+            <button type="button" class="view-tab active" data-news-view="split">雙欄對照</button>
+            <button type="button" class="view-tab" data-news-view="bullish" id="tabBullBtn">利多</button>
+            <button type="button" class="view-tab" data-news-view="bearish" id="tabBearBtn">利空</button>
+            <button type="button" class="view-tab" data-news-view="neutral" id="tabNeutBtn">中性</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="newsColumnsWrap" class="news-columns">
+        <div id="bullishColumn" class="news-col">
+          <div class="news-col-head is-bull-head">
+            <div class="col-title-group">
+              <span class="col-dot"></span>
+              <h3>個股利多新聞</h3>
+              <span id="bullListBadge" class="col-count mono">0 則</span>
+            </div>
+          </div>
+          <div id="bullishNewsList" class="news-list"></div>
+        </div>
+
+        <div id="bearishColumn" class="news-col">
+          <div class="news-col-head is-bear-head">
+            <div class="col-title-group">
+              <span class="col-dot"></span>
+              <h3>個股利空新聞</h3>
+              <span id="bearListBadge" class="col-count mono">0 則</span>
+            </div>
+          </div>
+          <div id="bearishNewsList" class="news-list"></div>
+        </div>
+
+        <div id="neutralColumn" class="news-col hidden full-span">
+          <div class="news-col-head is-neutral-head">
+            <div class="col-title-group">
+              <span class="col-dot"></span>
+              <h3>中性觀望新聞</h3>
+              <span id="neutralListBadge" class="col-count mono">0 則</span>
+            </div>
+          </div>
+          <div id="neutralNewsList" class="news-list neutral-grid-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: 60-DAY PRICE + MA + INSTITUTIONAL FLOW CHART -->
+    <section id="sec-stock-charts" class="card scroll-anchor">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">近 60 交易日：股價均線（MA5 / MA20 / MA60）與三大法人買賣超連動圖</h2>
+          <p class="card-subtitle">上方為日收盤與三條均線，下方為三大法人每日淨買賣超張數</p>
+        </div>
+        <span id="stockStreakBadge" class="metric-pill mono">--</span>
+      </div>
+      <div id="stockPriceInstChart" class="chart-price-inst"></div>
+    </section>
+
+    <!-- SECTION 4: MONTHLY REVENUE YoY + CHIPS & MARGIN HEALTH -->
+    <section id="sec-stock-chips" class="grid-market scroll-anchor">
+      <article class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">近 12 個月營收與年增率（YoY %）</h2>
+            <p class="card-subtitle" id="revSubtitle">單位：新台幣億元（柱狀）與年增率百分比（折線）</p>
+          </div>
+          <span id="revLatestYoyBadge" class="metric-pill mono">--</span>
+        </div>
+        <div id="stockRevenueChart" class="chart-trend"></div>
+        <div id="revEtfNotice" class="empty-state hidden">ETF 商品無月營收申報數據，模型已自動將 10% 基本面權重重分配至三大法人與技術動能。</div>
+      </article>
+
+      <div class="metrics-stack">
+        <!-- Stock Institutional Chips -->
+        <article class="card metric-card">
+          <div class="card-header compact">
+            <h3 class="card-title sm">個股三大法人買賣超（張） <small class="muted" id="sInstDate">--</small></h3>
+            <span id="sInst5dBadge" class="metric-pill mono">近5日 -- 張</span>
+          </div>
+          <div class="inst-grid">
+            <div class="inst-cell">
+              <span class="inst-label">外資(今)</span>
+              <strong id="sInstForeign" class="mono">--</strong>
+            </div>
+            <div class="inst-cell">
+              <span class="inst-label">投信(今)</span>
+              <strong id="sInstTrust" class="mono">--</strong>
+            </div>
+            <div class="inst-cell">
+              <span class="inst-label">自營(今)</span>
+              <strong id="sInstDealer" class="mono">--</strong>
+            </div>
+            <div class="inst-cell highlight">
+              <span class="inst-label">合計(今)</span>
+              <strong id="sInstTotal" class="mono">--</strong>
+            </div>
+          </div>
+          <div class="margin-strip">
+            <div class="margin-item">
+              <span class="margin-label">外資近 5 日</span>
+              <strong id="sInst5dForeign" class="mono">-- 張</strong>
+            </div>
+            <div class="margin-item">
+              <span class="margin-label">投信近 5 日</span>
+              <strong id="sInst5dTrust" class="mono">-- 張</strong>
+            </div>
+            <div class="margin-item">
+              <span class="margin-label">近 20 日漲跌</span>
+              <strong id="sRet20d" class="mono">--%</strong>
+            </div>
+          </div>
+        </article>
+
+        <!-- Stock Margin & Short Sale -->
+        <article class="card metric-card">
+          <div class="card-header compact">
+            <h3 class="card-title sm">個股資券籌碼健檢 <small class="muted" id="sMarginDate">--</small></h3>
+            <span id="sShortRatioBadge" class="metric-pill mono">券資比 --%</span>
+          </div>
+          <div class="futures-grid">
+            <div class="futures-box">
+              <span class="futures-label">融資餘額（張）</span>
+              <strong id="sMarginBal" class="futures-val mono">--</strong>
+              <span id="sMarginChg" class="futures-hint mono">單日 -- · 近5日 --</span>
+            </div>
+            <div class="futures-box">
+              <span class="futures-label">融券餘額（張）</span>
+              <strong id="sShortBal" class="futures-val mono">--</strong>
+              <span id="sShortChg" class="futures-hint mono">單日 -- · 券資比 >15% 具軋空潛力</span>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <p class="disclaimer">
+        免責聲明：本頁個股數據透過 FinMind（上市／上櫃股價、三大法人、融資融券、月營收）與公開財經新聞自動彙整，並由 Gemini AI 輔助語意評分，僅供研究參考，不構成任何投資建議。欲調整追蹤名單可編輯 <code>scripts/tracked_stocks.json</code>。
+      </p>
+    </div>
+  </footer>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="mobile-bottom-nav" aria-label="個股手機導覽">
+    <a href="#sec-stock-overview" class="mnav-item active" data-target="sec-stock-overview">
+      <span class="mnav-ico">🌡️</span>
+      <span>個股總覽</span>
+    </a>
+    <a href="#sec-stock-news" class="mnav-item" data-target="sec-stock-news">
+      <span class="mnav-ico">📰</span>
+      <span>個股新聞</span>
+    </a>
+    <a href="#sec-stock-charts" class="mnav-item" data-target="sec-stock-charts">
+      <span class="mnav-ico">📈</span>
+      <span>價量法人</span>
+    </a>
+    <a href="#sec-stock-chips" class="mnav-item" data-target="sec-stock-chips">
+      <span class="mnav-ico">💰</span>
+      <span>營收資券</span>
+    </a>
+    <a href="index.html" class="mnav-item">
+      <span class="mnav-ico">🌐</span>
+      <span>回大盤</span>
+    </a>
+  </nav>
+</body>
+</html>

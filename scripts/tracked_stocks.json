@@ -1,0 +1,15 @@
+[
+  { "code": "2330", "name": "台積電", "sector": "半導體", "market": "TWSE", "isEtf": false },
+  { "code": "2317", "name": "鴻海", "sector": "AI伺服器", "market": "TWSE", "isEtf": false },
+  { "code": "2454", "name": "聯發科", "sector": "IC設計", "market": "TWSE", "isEtf": false },
+  { "code": "2308", "name": "台達電", "sector": "電源/散熱", "market": "TWSE", "isEtf": false },
+  { "code": "2303", "name": "聯電", "sector": "晶圓代工", "market": "TWSE", "isEtf": false },
+  { "code": "3231", "name": "緯創", "sector": "AI伺服器", "market": "TWSE", "isEtf": false },
+  { "code": "2383", "name": "台光電", "sector": "CCL/PCB", "market": "TWSE", "isEtf": false },
+  { "code": "6223", "name": "旺矽", "sector": "探針卡/測試", "market": "TPEx", "isEtf": false },
+  { "code": "2313", "name": "華通", "sector": "PCB/衛星", "market": "TWSE", "isEtf": false },
+  { "code": "3211", "name": "順達", "sector": "BBU/電池", "market": "TPEx", "isEtf": false },
+  { "code": "3583", "name": "辛耘", "sector": "CoWoS設備", "market": "TWSE", "isEtf": false },
+  { "code": "6138", "name": "茂達", "sector": "電源IC", "market": "TPEx", "isEtf": false },
+  { "code": "0050", "name": "元大台灣50", "sector": "市值ETF", "market": "TWSE", "isEtf": true }
+]

@@ -41,7 +41,9 @@ jobs:
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           # 可選：若要將 FinMind 免費額度從 300 次/時提升到 600 次/時，可於 Secrets 新增 FINMIND_TOKEN
           FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
-        run: python scripts/fetch_tw_market.py
+        run: |
+          python scripts/fetch_tw_market.py
+          python scripts/fetch_tw_stocks.py
 
       - name: Deploy to Firebase Hosting (tw-stock-pulse-app)
         uses: FirebaseExtended/action-hosting-deploy@v0

@@ -384,7 +384,10 @@
             </div>
             <div class="watch-news-row">
               <span>新聞：<strong class="is-bull-text">${bullCnt}多</strong> / <strong class="is-bear-text">${bearCnt}空</strong> (${matchedNews.length})</span>
-              <button type="button" class="watch-news-btn" data-jump-stock="${escapeHtml(cleanName || code)}">看新聞</button>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <a class="watch-news-btn" style="text-decoration:none;" href="stock.html?id=${escapeHtml(code)}">個股頁</a>
+                <button type="button" class="watch-news-btn" data-jump-stock="${escapeHtml(cleanName || code)}">看新聞</button>
+              </div>
             </div>
           </div>
         `;
