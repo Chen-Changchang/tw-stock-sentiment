@@ -8,7 +8,7 @@
 
 ## GitHub Actions 雲端自動更新設定（只要 3 步驟）
 
-已於 `.github/workflows/update-sentiment.yml` 設定台灣時間 **週一至週五 08:45、14:15、16:45、21:30** 四個關鍵時段自動抓最新台股資料並重新部署到 Firebase Hosting（亦支援隨時手動觸發）。
+已於 `.github/workflows/update-sentiment.yml` 設定台灣時間 **週一至週五 08:43、14:22、16:47、21:37** 四個關鍵時段（避開整刻鐘排程尖峰）自動抓最新台股資料並重新部署到 Firebase Hosting（亦支援隨時手動觸發）。
 
 ### 步驟 1：取得 Firebase Service Account JSON 金鑰
 1. 開啟 Firebase 控制台服務帳戶頁面：
