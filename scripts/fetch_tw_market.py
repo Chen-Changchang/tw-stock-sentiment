@@ -76,6 +76,22 @@ def http_get_json(url: str, timeout: int = 18) -> Any:
     return json.loads(http_get_text(url, timeout=timeout).lstrip("\ufeff"))
 
 
+def http_post_json(url: str, body: Dict[str, Any], timeout: int = 45, headers: Optional[Dict[str, str]] = None) -> Any:
+    req_headers = {
+        "User-Agent": USER_AGENT,
+        "Content-Type": "application/json; charset=utf-8",
+        "Accept": "application/json",
+    }
+    if headers:
+        req_headers.update(headers)
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
+    ctx = ssl.create_default_context()
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        raw = resp.read().decode("utf-8", errors="replace").lstrip("\ufeff")
+        return json.loads(raw)
+
+
 def safe_float(val: Any, default: float = 0.0) -> float:
     if val is None:
         return default
@@ -951,6 +967,433 @@ def fetch_ptt_stock(pages: int = 4) -> Tuple[Dict[str, Any], str]:
 
 
 # ---------------------------------------------------------------------------
+# 6B. FinGPT-Style Gemini LLM Semantic Sentiment Engine (Zero-Dep REST API)
+# ---------------------------------------------------------------------------
+
+def discover_gemini_flash_models(api_key: str) -> List[str]:
+    preferred: List[str] = []
+    env_model = os.environ.get("GEMINI_MODEL", "").strip()
+    if env_model:
+        preferred.append(env_model.replace("models/", ""))
+    preferred.extend([
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-3-flash",
+        "gemini-3.5-flash",
+    ])
+    # Also dynamically query available models as fallback if static list misses newer IDs
+    try:
+        listing = http_get_json(
+            f"https://generativelanguage.googleapis.com/v1beta/models?key={urllib.parse.quote(api_key)}",
+            timeout=12,
+        )
+        dynamic_flash = []
+        for m in listing.get("models", []) or []:
+            name = str(m.get("name", "")).replace("models/", "")
+            methods = m.get("supportedGenerationMethods", []) or []
+            if "generateContent" in methods and "flash" in name.lower() and "tts" not in name.lower() and "image" not in name.lower():
+                dynamic_flash.append(name)
+        # Prefer stable non-exp flash models, newest version first
+        dynamic_flash.sort(key=lambda x: ("exp" in x or "preview" in x, x), reverse=False)
+        for dm in dynamic_flash:
+            if dm not in preferred:
+                preferred.append(dm)
+    except Exception:
+        pass
+    # Deduplicate preserving order
+    seen = set()
+    ordered = []
+    for m in preferred:
+        if m and m not in seen:
+            seen.add(m)
+            ordered.append(m)
+    return ordered
+
+
+def extract_json_object(raw_text: str) -> Dict[str, Any]:
+    text = (raw_text or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.I)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", text, re.S)
+        if m:
+            return json.loads(m.group(0))
+        raise
+
+
+def recompute_news_aggregates(
+    scored: List[Dict[str, Any]],
+    stock_lookup: Dict[str, Dict[str, Any]],
+    use_event_dedup: bool = False,
+) -> Dict[str, Any]:
+    total_count = len(scored)
+    if total_count == 0:
+        return {
+            "score": 50.0,
+            "totalCount": 0,
+            "counts": {"bullish": 0, "neutral": 0, "bearish": 0},
+            "countShare": {"bullishPct": 0.0, "neutralPct": 100.0, "bearishPct": 0.0},
+            "weightedShare": {"bullishPct": 50.0, "neutralPct": 0.0, "bearishPct": 50.0},
+            "netSentimentPct": 0.0,
+            "topBullishKeywords": [],
+            "topBearishKeywords": [],
+            "topics": [],
+            "hotStocks": [],
+            "bullishList": [],
+            "bearishList": [],
+            "neutralList": [],
+            "allNews": [],
+            "dedupedEventsCount": 0,
+        }
+
+    # Optional event-group deduplication weighting (prevents 5 outlets copying 1 headline from inflating share 5x)
+    group_counts: Dict[str, int] = {}
+    if use_event_dedup:
+        for n in scored:
+            g = (n.get("eventGroup") or "").strip().lower()
+            if g:
+                group_counts[g] = group_counts.get(g, 0) + 1
+
+    scope_mult_map = {"大盤級": 1.55, "產業級": 1.25, "個股級": 0.88}
+    for n in scored:
+        if use_event_dedup and n.get("aiRated"):
+            scope_w = scope_mult_map.get(n.get("scope", "個股級"), 1.0)
+            g = (n.get("eventGroup") or "").strip().lower()
+            dedup_w = 1.0 / math.sqrt(group_counts[g]) if (g and group_counts.get(g, 1) > 1) else 1.0
+            base_mag = abs(safe_float(n.get("score"), 0.0)) / 18.0
+            n["effectivePower"] = round(max(0.2, base_mag) * n.get("recencyWeight", 1.0) * scope_w * dedup_w, 3)
+
+    bullish = [n for n in scored if n["sentiment"] == "bullish"]
+    bearish = [n for n in scored if n["sentiment"] == "bearish"]
+    neutral = [n for n in scored if n["sentiment"] == "neutral"]
+
+    bullish_count_pct = round(len(bullish) / total_count * 100, 1)
+    bearish_count_pct = round(len(bearish) / total_count * 100, 1)
+    neutral_count_pct = round(max(0.0, 100.0 - bullish_count_pct - bearish_count_pct), 1)
+
+    bull_power = sum(n["effectivePower"] for n in bullish)
+    bear_power = sum(n["effectivePower"] for n in bearish)
+    neut_power = sum(0.65 * n.get("recencyWeight", 1.0) for n in neutral)
+    total_power = bull_power + bear_power + neut_power
+
+    w_bull_pct = round(bull_power / total_power * 100, 1) if total_power > 0 else 0.0
+    w_bear_pct = round(bear_power / total_power * 100, 1) if total_power > 0 else 0.0
+    w_neut_pct = round(max(0.0, 100.0 - w_bull_pct - w_bear_pct), 1)
+
+    denom = bull_power + bear_power + 0.35 * neut_power
+    net_ratio = (bull_power - bear_power) / denom if denom > 0 else 0.0
+    news_score = round(clamp(50.0 + net_ratio * 50.0, 5.0, 95.0), 1)
+    net_sentiment_pct = round(w_bull_pct - w_bear_pct, 1)
+
+    directional_power = bull_power + bear_power
+    for n in scored:
+        if n["sentiment"] == "bullish" and bull_power > 0:
+            n["sideSharePct"] = round(n["effectivePower"] / bull_power * 100, 1)
+            n["overallSentimentSharePct"] = round(n["effectivePower"] / directional_power * 100, 1) if directional_power > 0 else 0.0
+        elif n["sentiment"] == "bearish" and bear_power > 0:
+            n["sideSharePct"] = round(n["effectivePower"] / bear_power * 100, 1)
+            n["overallSentimentSharePct"] = round(n["effectivePower"] / directional_power * 100, 1) if directional_power > 0 else 0.0
+        else:
+            n["sideSharePct"] = 0.0
+            n["overallSentimentSharePct"] = 0.0
+
+    bullish.sort(key=lambda x: (x["effectivePower"], -x.get("ageHours", 0.0)), reverse=True)
+    bearish.sort(key=lambda x: (x["effectivePower"], -x.get("ageHours", 0.0)), reverse=True)
+    neutral.sort(key=lambda x: x.get("ageHours", 0.0))
+
+    def count_keywords(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        freq: Dict[str, int] = {}
+        for it in items:
+            for tag in it.get("tags", []):
+                freq[tag] = freq.get(tag, 0) + 1
+        ranked = sorted(freq.items(), key=lambda x: x[1], reverse=True)[:8]
+        return [{"keyword": k, "count": c} for k, c in ranked]
+
+    topics_summary = []
+    for key, label, _kws in TOPIC_RULES:
+        t_items = [n for n in scored if key in n.get("topics", [])]
+        t_tot = len(t_items)
+        t_bull = sum(1 for n in t_items if n["sentiment"] == "bullish")
+        t_bear = sum(1 for n in t_items if n["sentiment"] == "bearish")
+        t_neut = t_tot - t_bull - t_bear
+        topics_summary.append({
+            "key": key,
+            "name": label,
+            "total": t_tot,
+            "bullish": t_bull,
+            "neutral": t_neut,
+            "bearish": t_bear,
+            "bullishPct": round(t_bull / t_tot * 100, 1) if t_tot > 0 else 0.0,
+            "neutralPct": round(t_neut / t_tot * 100, 1) if t_tot > 0 else 0.0,
+            "bearishPct": round(t_bear / t_tot * 100, 1) if t_tot > 0 else 0.0,
+        })
+    topics_summary.sort(key=lambda x: x["total"], reverse=True)
+
+    hot_stocks = extract_hot_stocks_from_news(scored, stock_lookup)
+
+    return {
+        "score": news_score,
+        "totalCount": total_count,
+        "counts": {"bullish": len(bullish), "neutral": len(neutral), "bearish": len(bearish)},
+        "countShare": {"bullishPct": bullish_count_pct, "neutralPct": neutral_count_pct, "bearishPct": bearish_count_pct},
+        "weightedShare": {"bullishPct": w_bull_pct, "neutralPct": w_neut_pct, "bearishPct": w_bear_pct},
+        "netSentimentPct": net_sentiment_pct,
+        "topBullishKeywords": count_keywords(bullish),
+        "topBearishKeywords": count_keywords(bearish),
+        "topics": topics_summary,
+        "hotStocks": hot_stocks,
+        "bullishList": bullish[:30],
+        "bearishList": bearish[:30],
+        "neutralList": neutral[:18],
+        "allNews": scored[:90],
+        "dedupedEventsCount": sum(1 for c in group_counts.values() if c > 1),
+    }
+
+
+def enrich_with_gemini_fingpt(
+    news_info: Dict[str, Any],
+    ptt_info: Dict[str, Any],
+    stock_lookup: Dict[str, Dict[str, Any]],
+    market_context: Dict[str, Any],
+) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], str]:
+    """
+    FinGPT-inspired semantic sentiment analysis via Gemini Flash REST API.
+    Falls back cleanly to lexicon engine if GEMINI_API_KEY is unset or call fails.
+    """
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return news_info, ptt_info, {
+            "enabled": False,
+            "engine": "lexicon",
+            "model": None,
+            "marketRegime": None,
+            "aiSummary": None,
+            "pttInsight": None,
+            "pttMoodLabel": None,
+            "sarcasmDetectedCount": 0,
+            "dedupedEventsCount": 0,
+            "ratedNewsCount": 0,
+            "keyDrivers": [],
+        }, "未設定 GEMINI_API_KEY（使用規則詞典）"
+
+    all_news = news_info.get("allNews", [])
+    hot_ptt = ptt_info.get("hotPosts", [])
+    if not all_news:
+        return news_info, ptt_info, {"enabled": False, "engine": "lexicon", "keyDrivers": []}, "無新聞可分析"
+
+    # Select up to 65 freshest news items for single-call batch semantic scoring
+    batch_news = all_news[:65]
+    news_lines = [
+        f"{idx}|[{n.get('source', '')}] {n.get('title', '')}"
+        for idx, n in enumerate(batch_news)
+    ]
+    ptt_lines = [
+        f"{idx}|[推:{p.get('pushRaw', '0')}] {p.get('title', '')}"
+        for idx, p in enumerate(hot_ptt[:12])
+    ]
+
+    prompt = f"""你是台灣大型投信的資深量化分析師，請參考 FinGPT 金融情感評分標準，針對以下台灣股市即時新聞與 PTT 股版熱門貼文進行語意級多空判讀，並回傳**嚴格合法 JSON**（不要加任何說明文字）。
+
+【今日市場硬數據背景】
+{json.dumps(market_context, ensure_ascii=False)}
+
+【即時財經新聞清單（格式：id|[來源] 標題）】
+{chr(10).join(news_lines)}
+
+【PTT Stock 股版熱門貼文（格式：id|[推數] 標題）】
+{chr(10).join(ptt_lines)}
+
+【評分原則】
+1. 真正理解台股語境、轉折詞與主客體（例如「台積電創高但傳產疲軟」對大盤仍偏多；「利空出盡」偏多；「漲多拉回」微空）。
+2. 將重複報導同一事件的新聞給予相同的簡短 `eventGroup`（4~10字，如「台積電法說報喜」「聯準會降息預期」），讓系統自動去重防灌票；獨立事件可留空字串。
+3. 區分 `scope`：「大盤級」（影響整體加權指數、總經、聯準會、外資大盤籌碼、台積電等權值主軸）、「產業級」（影響特定族群如AI/航運/金融/ETF）、「個股級」（僅限單一中小型股）。
+4. PTT 貼文請特別辨識台灣股版反串文化（例如「穩了」「睡公園」「丸子」「數錢」「空蛙/多蛙」反諷），標記 `isSarcasm: true/false` 並判斷真實散戶情緒。
+5. 請為每則新聞輸出 `sentiment`（"bullish" / "neutral" / "bearish"）、`score`（-100 到 +100 整數，中性介於 -15 到 +15）、`scope`、`eventGroup`、`reason`（12字內精簡理由）。
+
+【必須輸出的 JSON 結構】
+{{
+  "marketRegime": "4~10字盤勢定調（如：權值領軍偏多震盪）",
+  "aiSummary": "2~3句繁體中文機構級盤勢歸因摘要，指出今日核心利多、主要風險，以及新聞情緒與法人籌碼／PTT散戶的背離或共振意義",
+  "keyDrivers": [
+    {{
+      "event": "合併重複新聞後的單一核心事件名稱（15字內）",
+      "polarity": "bullish 或 bearish 或 neutral",
+      "scope": "大盤級 或 產業級 或 個股級",
+      "impact": 1到10整數,
+      "reason": "25字內說明此事件對台股情緒的實質影響"
+    }}
+  ],
+  "newsRatings": [
+    {{
+      "id": 0,
+      "sentiment": "bullish 或 neutral 或 bearish",
+      "score": 65,
+      "scope": "大盤級 或 產業級 或 個股級",
+      "eventGroup": "簡短事件名或空字串",
+      "reason": "12字內判定理由"
+    }}
+  ],
+  "pttAnalysis": {{
+    "retailMoodScore": 0到100數值,
+    "moodLabel": "4~8字散戶心態標籤（如：半信半疑觀望）",
+    "summary": "一句話解讀PTT散戶真實情緒與是否出現反串/FOMO/恐慌",
+    "postRatings": [
+      {{
+        "id": 0,
+        "sentiment": "bullish 或 neutral 或 bearish",
+        "isSarcasm": false,
+        "intensity": "偏多熱議 或 偏空熱議 或 反串偏空 或 反串偏多 或 中性討論"
+      }}
+    ]
+  }}
+}}
+請確保 `keyDrivers` 產出 4~6 個今日最重要事件，`newsRatings` 涵蓋所有新聞 id，`postRatings` 涵蓋所有 PTT id。"""
+
+    models = discover_gemini_flash_models(api_key)
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.15,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    ai_json = None
+    used_model = None
+    last_err = None
+
+    for model_name in models[:5]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={urllib.parse.quote(api_key)}"
+        try:
+            resp = http_post_json(url, payload, timeout=55)
+            candidates = resp.get("candidates") or []
+            if not candidates:
+                raise RuntimeError("Gemini 回傳空 candidates")
+            parts = candidates[0].get("content", {}).get("parts", [])
+            raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+            ai_json = extract_json_object(raw_text)
+            used_model = model_name
+            break
+        except urllib.error.HTTPError as he:
+            last_err = f"HTTP {he.code} ({model_name})"
+            print(f"[警告] Gemini {model_name} 呼叫失敗: {last_err}")
+            if he.code in (401, 403):
+                break  # Invalid key, no point trying other models
+        except Exception as e:
+            last_err = f"{model_name}: {e}"
+            print(f"[警告] Gemini {model_name} 失敗: {e}")
+
+    if not ai_json or not used_model:
+        return news_info, ptt_info, {
+            "enabled": False,
+            "engine": "lexicon_fallback",
+            "model": None,
+            "error": str(last_err or "unknown"),
+            "keyDrivers": [],
+        }, f"備援詞典（Gemini 失敗: {last_err}）"
+
+    # --- Apply Gemini ratings to news items ---
+    rating_map: Dict[int, Dict[str, Any]] = {}
+    for r in ai_json.get("newsRatings", []) or []:
+        if isinstance(r, dict) and isinstance(r.get("id"), int):
+            rating_map[r["id"]] = r
+
+    rated_count = 0
+    for idx, n in enumerate(batch_news):
+        r = rating_map.get(idx)
+        if not r:
+            continue
+        sent = str(r.get("sentiment", "")).lower().strip()
+        if sent not in ("bullish", "neutral", "bearish"):
+            continue
+        sc = clamp(safe_float(r.get("score"), 0.0), -100.0, 100.0)
+        scope = str(r.get("scope", "個股級")).strip()
+        if scope not in ("大盤級", "產業級", "個股級"):
+            scope = "個股級"
+
+        if sent == "bullish":
+            intensity = "強利多" if sc >= 58 else "偏多"
+        elif sent == "bearish":
+            intensity = "強利空" if sc <= -58 else "偏空"
+        else:
+            intensity = "中性"
+
+        n["sentiment"] = sent
+        n["score"] = round(sc, 1)
+        n["intensity"] = intensity
+        n["scope"] = scope
+        n["eventGroup"] = str(r.get("eventGroup", "") or "").strip()[:24]
+        n["aiReason"] = str(r.get("reason", "") or "").strip()[:48]
+        n["aiRated"] = True
+        rated_count += 1
+
+    upgraded_news = recompute_news_aggregates(all_news, stock_lookup, use_event_dedup=True)
+
+    # --- Apply Gemini PTT analysis ---
+    ptt_ai = ai_json.get("pttAnalysis") or {}
+    sarcasm_count = 0
+    if isinstance(ptt_ai, dict):
+        ai_ptt_score = ptt_ai.get("retailMoodScore")
+        if isinstance(ai_ptt_score, (int, float)):
+            ptt_info["score"] = round(clamp(float(ai_ptt_score), 5.0, 95.0), 1)
+        ptt_info["aiMoodLabel"] = str(ptt_ai.get("moodLabel", "") or "").strip()
+        ptt_info["aiSummary"] = str(ptt_ai.get("summary", "") or "").strip()
+
+        post_rmap = {
+            r["id"]: r
+            for r in (ptt_ai.get("postRatings") or [])
+            if isinstance(r, dict) and isinstance(r.get("id"), int)
+        }
+        for idx, p in enumerate(hot_ptt[:12]):
+            pr = post_rmap.get(idx)
+            if not pr:
+                continue
+            ps = str(pr.get("sentiment", "")).lower().strip()
+            if ps in ("bullish", "neutral", "bearish"):
+                p["sentiment"] = ps
+            if pr.get("intensity"):
+                p["intensity"] = str(pr["intensity"]).strip()[:10]
+            p["isSarcasm"] = bool(pr.get("isSarcasm", False))
+            if p["isSarcasm"]:
+                sarcasm_count += 1
+
+    # Sanitize keyDrivers
+    key_drivers = []
+    for kd in (ai_json.get("keyDrivers") or [])[:6]:
+        if not isinstance(kd, dict) or not kd.get("event"):
+            continue
+        pol = str(kd.get("polarity", "neutral")).lower().strip()
+        if pol not in ("bullish", "bearish", "neutral"):
+            pol = "neutral"
+        key_drivers.append({
+            "event": str(kd.get("event", "")).strip()[:36],
+            "polarity": pol,
+            "scope": str(kd.get("scope", "大盤級")).strip()[:6],
+            "impact": int(clamp(safe_float(kd.get("impact"), 5.0), 1, 10)),
+            "reason": str(kd.get("reason", "")).strip()[:80],
+        })
+
+    ai_analysis = {
+        "enabled": True,
+        "engine": "gemini-fingpt",
+        "model": used_model,
+        "marketRegime": str(ai_json.get("marketRegime", "") or "").strip()[:24],
+        "aiSummary": str(ai_json.get("aiSummary", "") or "").strip(),
+        "pttInsight": ptt_info.get("aiSummary") or "",
+        "pttMoodLabel": ptt_info.get("aiMoodLabel") or "",
+        "sarcasmDetectedCount": sarcasm_count,
+        "dedupedEventsCount": upgraded_news.get("dedupedEventsCount", 0),
+        "ratedNewsCount": rated_count,
+        "keyDrivers": key_drivers,
+    }
+    return upgraded_news, ptt_info, ai_analysis, f"OK ({used_model} · {rated_count} 則語意評分)"
+
+
+# ---------------------------------------------------------------------------
 # 7. Hard Market Indicators (TAIEX, Breadth, Inst, Margin, Futures, PCR)
 # ---------------------------------------------------------------------------
 
@@ -1548,6 +1991,26 @@ def main() -> int:
     deriv_score, pcr_info, pcr_map = score_options_and_futures(pcr_rows, futures_info)
 
     hard_score = round((mom_score + breadth_score + inst_score + deriv_score) / 4.0, 1)
+
+    # 10. Optional FinGPT-Style Gemini Semantic Sentiment Upgrade (Auto-fallback to lexicon if unset)
+    market_context = {
+        "taiexClose": taiex_info.get("close"),
+        "taiexChangePct": taiex_info.get("changePct"),
+        "taiexDate": taiex_info.get("date"),
+        "advancing": breadth_info.get("advancing"),
+        "declining": breadth_info.get("declining"),
+        "inst5dBillion": inst_info.get("sum5dTotalBillion"),
+        "txForeignNetOi": futures_info.get("txForeignNetOi"),
+        "mtxRetailRatioPct": futures_info.get("mtxRetailRatioPct"),
+        "tsmAdrPremiumPct": global_info.get("tsmAdrPremiumPct"),
+        "hardMarketScore": hard_score,
+    }
+    news_info, ptt_info, ai_analysis, ai_status = enrich_with_gemini_fingpt(
+        news_info, ptt_info, stock_lookup, market_context
+    )
+    api_status["AI 語意引擎"] = ai_status
+    print(f"[OK] AI 語意情緒引擎: {ai_status}")
+
     news_score = news_info["score"]
     composite_score = round(clamp(0.50 * news_score + 0.50 * hard_score, 0.0, 100.0), 1)
     label_info = get_sentiment_label(composite_score)
@@ -1558,12 +2021,15 @@ def main() -> int:
     factors = [
         {
             "key": "news",
-            "name": "新聞多空情緒",
+            "name": "AI 新聞多空情緒" if ai_analysis.get("enabled") else "新聞多空情緒",
             "category": "輿情面",
             "weightPct": 50.0,
             "score": news_score,
             "contribution": round(news_score * 0.50, 1),
-            "detail": f"利多 {news_info['weightedShare']['bullishPct']}% / 利空 {news_info['weightedShare']['bearishPct']}% · PTT 散戶 {ptt_info['score']:.0f} 分",
+            "detail": (
+                f"利多 {news_info['weightedShare']['bullishPct']}% / 利空 {news_info['weightedShare']['bearishPct']}% · "
+                + (f"Gemini 語意＋去重" if ai_analysis.get("enabled") else f"PTT 散戶 {ptt_info['score']:.0f} 分")
+            ),
         },
         {
             "key": "momentum",
@@ -1608,9 +2074,10 @@ def main() -> int:
         },
     ]
 
-    summary_text = build_daily_summary(
+    rule_summary = build_daily_summary(
         composite_score, label_info, taiex_info, news_info, ptt_info, inst_info, futures_info
     )
+    summary_text = ai_analysis.get("aiSummary") or rule_summary
 
     output = {
         "meta": {
@@ -1619,6 +2086,7 @@ def main() -> int:
             "updatedAt": NOW_TW.isoformat(),
             "updatedAtDisplay": NOW_TW.strftime("%Y/%m/%d %H:%M (台北時間)"),
             "weights": {"newsSentimentPct": 50, "hardMarketPct": 50},
+            "aiEngine": ai_analysis.get("model") if ai_analysis.get("enabled") else "lexicon",
             "apiStatus": api_status,
         },
         "overview": {
@@ -1629,8 +2097,10 @@ def main() -> int:
             "label": label_info["label"],
             "description": label_info["desc"],
             "summary": summary_text,
+            "ruleSummary": rule_summary,
             "delta": deltas,
         },
+        "aiAnalysis": ai_analysis,
         "globalIndicators": global_info,
         "factors": factors,
         "market": {

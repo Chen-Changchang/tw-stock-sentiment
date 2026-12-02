@@ -135,6 +135,7 @@
     renderOverview();
     renderFactors();
     renderWatchlist();
+    renderAiDrivers();
     renderNewsPanel();
     renderNewsLists();
     renderHotStocks();
@@ -151,8 +152,23 @@
 
   // --- Header & Global Strip ---
   function renderHeader() {
-    const { meta, market } = state.data;
+    const { meta, market, aiAnalysis } = state.data;
     $("updatedAtText").textContent = `更新：${meta.updatedAtDisplay || meta.updatedAt}`;
+
+    const engineBadge = $("aiEngineBadge");
+    if (aiAnalysis?.enabled) {
+      engineBadge.textContent = `✨ Gemini AI 語意引擎`;
+      engineBadge.title = `模型：${aiAnalysis.model || "Gemini Flash"}（已語意評分 ${aiAnalysis.ratedNewsCount || 0} 則新聞）`;
+      engineBadge.classList.add("is-ai");
+      $("summaryBoxLabel").textContent = `✨ Gemini AI 盤勢情緒歸因摘要（${aiAnalysis.marketRegime || "機構視角"}）`;
+      $("newsHubSubtitle").textContent = `由 Gemini AI (${aiAnalysis.model || "Flash"}) 依 FinGPT 金融評分標準進行語意辨識、事件去重與層級加權`;
+    } else {
+      engineBadge.textContent = `📖 規則詞典模式`;
+      engineBadge.title = "在 GitHub Secrets 加入 GEMINI_API_KEY 即可自動啟用 Gemini AI 語意辨識";
+      engineBadge.classList.remove("is-ai");
+      $("summaryBoxLabel").textContent = "今日盤勢情緒速覽";
+      $("newsHubSubtitle").textContent = "整合鉅亨網、Yahoo 奇摩股市、Google 新聞即時報導（可於 GitHub Secrets 設定 GEMINI_API_KEY 升級 AI 語意引擎）";
+    }
 
     const taiex = market.taiex || {};
     if (taiex.close !== null && taiex.close !== undefined) {
@@ -406,6 +422,44 @@
     $("sec-news").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  // --- AI Key Drivers Panel ---
+  function renderAiDrivers() {
+    const ai = state.data?.aiAnalysis;
+    const panel = $("aiDriversPanel");
+    if (!ai || !ai.enabled || !Array.isArray(ai.keyDrivers) || !ai.keyDrivers.length) {
+      panel.classList.add("hidden");
+      return;
+    }
+    panel.classList.remove("hidden");
+    $("aiRegimePill").textContent = ai.marketRegime || "AI 語意歸納";
+    const statsParts = [`語意評分 ${ai.ratedNewsCount || 0} 則`];
+    if (ai.dedupedEventsCount > 0) statsParts.push(`合併重複事件 ${ai.dedupedEventsCount} 組`);
+    if (ai.sarcasmDetectedCount > 0) statsParts.push(`識別 PTT 反串 ${ai.sarcasmDetectedCount} 篇`);
+    $("aiMetaStats").textContent = statsParts.join(" · ");
+
+    $("aiDriversGrid").innerHTML = ai.keyDrivers
+      .map((kd) => {
+        const cls = kd.polarity === "bullish" ? "is-bull" : kd.polarity === "bearish" ? "is-bear" : "is-neutral";
+        const polText = kd.polarity === "bullish" ? "利多驅動" : kd.polarity === "bearish" ? "利空壓力" : "中性事件";
+        const polColor = kd.polarity === "bullish" ? "is-bull-text" : kd.polarity === "bearish" ? "is-bear-text" : "muted";
+        const macroCls = kd.scope === "大盤級" ? "is-macro" : "";
+        return `
+          <div class="ai-driver-card ${cls}">
+            <div class="ai-driver-top">
+              <div>
+                <span class="scope-pill ${macroCls}">${escapeHtml(kd.scope || "大盤級")}</span>
+                <span class="${polColor}" style="margin-left:5px;font-weight:700">${polText}</span>
+              </div>
+              <span class="impact-badge mono">影響力 ${kd.impact || 5}/10</span>
+            </div>
+            <div class="ai-driver-event">${escapeHtml(kd.event)}</div>
+            <div class="ai-driver-reason">${escapeHtml(kd.reason)}</div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
   // --- News Panel & Lists ---
   function renderNewsPanel() {
     const news = state.data.news || {};
@@ -498,6 +552,12 @@
 
   function buildNewsCardHtml(item, type) {
     const tagsHtml = (item.tags || []).map((t) => `<span class="news-tag">#${escapeHtml(t)}</span>`).join("");
+    const scopePill = item.scope
+      ? `<span class="scope-pill ${item.scope === "大盤級" ? "is-macro" : ""}">${escapeHtml(item.scope)}</span>`
+      : "";
+    const aiReasonHtml = item.aiReason
+      ? `<div class="news-ai-reason">✨ ${escapeHtml(item.aiReason)}</div>`
+      : "";
     const shareBlock =
       type === "neutral"
         ? `<span class="news-share-meter">中性資訊</span>`
@@ -512,7 +572,10 @@
     return `
       <a class="news-card" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">
         <div class="news-card-top">
-          <span class="intensity-tag ${type}">${escapeHtml(item.intensity)}</span>
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            <span class="intensity-tag ${type}">${escapeHtml(item.intensity)}</span>
+            ${scopePill}
+          </div>
           <span class="news-meta">
             <span>${escapeHtml(item.source)}</span>
             <span>·</span>
@@ -520,6 +583,7 @@
           </span>
         </div>
         <div class="news-title">${escapeHtml(item.title)}</div>
+        ${aiReasonHtml}
         <div class="news-bottom">
           <div class="news-tags">${tagsHtml || `<span class="news-tag">台股快訊</span>`}</div>
           ${shareBlock}
@@ -695,12 +759,16 @@
     $("pttBarBear").style.width = `${sh.bearishPct}%`;
 
     const diff = pttScore - newsScore;
-    $("pttVsMediaBox").innerHTML =
-      Math.abs(diff) < 10
-        ? `<strong>媒體與散戶方向一致</strong>：PTT 散戶（${pttScore.toFixed(1)}）與財經新聞（${newsScore.toFixed(1)}）情緒接近，市場共識明確。`
-        : diff > 0
-          ? `<strong>散戶比媒體更嗨（+${diff.toFixed(1)} 分）</strong>：PTT 股版氣氛明顯比新聞熱絡，留意散戶 FOMO 追價與短線過熱反指標。`
-          : `<strong>媒體偏多、散戶半信半疑（${diff.toFixed(1)} 分）</strong>：新聞氣氛樂觀（${newsScore.toFixed(1)}），但 PTT 散戶仍相對觀望（${pttScore.toFixed(1)}），行情常在半信半疑中推進。`;
+    if (ptt.aiSummary) {
+      $("pttVsMediaBox").innerHTML = `<strong>✨ AI 散戶解讀（${escapeHtml(ptt.aiMoodLabel || "PTT 股版")}）</strong>：${escapeHtml(ptt.aiSummary)}`;
+    } else {
+      $("pttVsMediaBox").innerHTML =
+        Math.abs(diff) < 10
+          ? `<strong>媒體與散戶方向一致</strong>：PTT 散戶（${pttScore.toFixed(1)}）與財經新聞（${newsScore.toFixed(1)}）情緒接近，市場共識明確。`
+          : diff > 0
+            ? `<strong>散戶比媒體更嗨（+${diff.toFixed(1)} 分）</strong>：PTT 股版氣氛明顯比新聞熱絡，留意散戶 FOMO 追價與短線過熱反指標。`
+            : `<strong>媒體偏多、散戶半信半疑（${diff.toFixed(1)} 分）</strong>：新聞氣氛樂觀（${newsScore.toFixed(1)}），但 PTT 散戶仍相對觀望（${pttScore.toFixed(1)}），行情常在半信半疑中推進。`;
+    }
 
     const posts = ptt.hotPosts || [];
     $("pttHotPostsGrid").innerHTML = posts.length
@@ -708,6 +776,7 @@
           .map((p) => {
             const pushCls = p.pushNum >= 99 ? "is-boom" : p.pushNum >= 30 ? "is-hot" : p.pushNum < 0 ? "is-neg" : "";
             const sentCls = p.sentiment === "bullish" ? "bull" : p.sentiment === "bearish" ? "bear" : "neutral";
+            const sarcasmBadge = p.isSarcasm ? `<span class="sarcasm-pill">🎭 反串</span>` : "";
             return `
               <a class="ptt-post" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">
                 <span class="ptt-push mono ${pushCls}">${escapeHtml(p.pushRaw)}</span>
@@ -715,6 +784,7 @@
                   <div class="ptt-post-title">${escapeHtml(p.title)}</div>
                   <div class="ptt-post-meta">
                     <span class="intensity-tag ${sentCls}">${escapeHtml(p.intensity)}</span>
+                    ${sarcasmBadge}
                     <span>${escapeHtml(p.date || "")}</span>
                     ${(p.tags || []).map((t) => `<span class="news-tag">#${escapeHtml(t)}</span>`).join("")}
                   </div>

@@ -28,7 +28,7 @@
             <span class="live-dot"></span>
             <span id="updatedAtText">載入真實資料中...</span>
             <span class="meta-divider hide-mobile">·</span>
-            <span class="weight-pill hide-mobile">新聞 50% ＋ 硬指標 50%</span>
+            <span id="aiEngineBadge" class="engine-pill">詞典模式</span>
           </div>
         </div>
       </div>
@@ -125,7 +125,7 @@
         <div id="divergenceAlert" class="divergence-alert hidden"></div>
 
         <div class="summary-box">
-          <div class="summary-label">今日盤勢情緒速覽</div>
+          <div class="summary-label" id="summaryBoxLabel">今日盤勢情緒速覽</div>
           <p id="dailySummaryText" class="summary-text">載入中...</p>
         </div>
       </article>
@@ -181,12 +181,25 @@
       <div class="card-header news-hub-header">
         <div>
           <h2 class="card-title">利多／利空新聞列表與情緒概估占比</h2>
-          <p class="card-subtitle">整合鉅亨網、Yahoo 奇摩股市、Google 新聞即時報導，支援加權強度與則數占比切換</p>
+          <p class="card-subtitle" id="newsHubSubtitle">整合鉅亨網、Yahoo 奇摩股市、Google 新聞即時報導，支援加權強度與則數占比切換</p>
         </div>
         <div class="share-mode-switch" role="tablist" aria-label="情緒占比切換">
           <button type="button" class="mode-btn active" data-share-mode="weighted">強度加權占比</button>
           <button type="button" class="mode-btn" data-share-mode="count">新聞則數占比</button>
         </div>
+      </div>
+
+      <!-- AI Key Drivers Panel (Shown when Gemini FinGPT engine is active) -->
+      <div id="aiDriversPanel" class="ai-drivers-panel hidden">
+        <div class="ai-drivers-head">
+          <div class="ai-drivers-title">
+            <span class="ai-sparkle">✨</span>
+            <strong>AI 歸納今日核心多空事件</strong>
+            <span id="aiRegimePill" class="ai-regime-pill">--</span>
+          </div>
+          <span id="aiMetaStats" class="muted small mono">--</span>
+        </div>
+        <div id="aiDriversGrid" class="ai-drivers-grid"></div>
       </div>
 
       <!-- Ratio Panel -->
