@@ -2,6 +2,9 @@
   "use strict";
 
   const WATCHLIST_KEY = "tw_pulse_watchlist_v1";
+  const GH_TOKEN_KEY = "tw_pulse_gh_pat_v1";
+  const GH_REPO = "Chen-Changchang/tw-stock-sentiment";
+  const GH_WORKFLOW = "update-sentiment.yml";
   const DEFAULT_WATCHLIST = ["2330", "2317", "2454"];
   const isMobileViewport = () => window.matchMedia("(max-width: 820px)").matches;
 
@@ -15,6 +18,7 @@
     selectedKeyword: "",
     selectedTopic: "",
     watchlist: loadWatchlist(),
+    isUpdating: false,
     charts: {
       gauge: null,
       trend: null,
@@ -1194,8 +1198,15 @@
     $("methodologyBtn").addEventListener("click", () => modal.classList.remove("hidden"));
     $("closeModalBtn").addEventListener("click", () => modal.classList.add("hidden"));
     $("modalBackdrop").addEventListener("click", () => modal.classList.add("hidden"));
+
+    // Manual Refresh Modal & Cloud Dispatch
+    bindManualRefreshEvents();
+
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") modal.classList.add("hidden");
+      if (e.key === "Escape") {
+        modal.classList.add("hidden");
+        $("refreshModal").classList.add("hidden");
+      }
     });
 
     // Resize charts & adapt mobile sizing
@@ -1213,6 +1224,223 @@
     });
 
     setupMobileScrollSpy();
+  }
+
+  // --- Manual Cloud Update (GitHub Actions workflow_dispatch + Live Polling) ---
+  function getStoredGhToken() {
+    try {
+      return (localStorage.getItem(GH_TOKEN_KEY) || "").trim();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function setStoredGhToken(token) {
+    try {
+      if (token) localStorage.setItem(GH_TOKEN_KEY, token.trim());
+      else localStorage.removeItem(GH_TOKEN_KEY);
+    } catch (_) {}
+  }
+
+  function syncRefreshModalUI(forceEditToken = false) {
+    const token = getStoredGhToken();
+    const hasToken = Boolean(token);
+    const pill = $("tokenStatusPill");
+    pill.textContent = hasToken ? "已設定 Token ✓" : "尚未設定 Token";
+    pill.style.color = hasToken ? "#86efac" : "";
+    pill.style.borderColor = hasToken ? "rgba(34,197,94,0.38)" : "";
+
+    if (hasToken && !forceEditToken) {
+      $("tokenConfiguredBox").classList.remove("hidden");
+      $("tokenSetupBox").classList.add("hidden");
+    } else {
+      $("tokenConfiguredBox").classList.add("hidden");
+      $("tokenSetupBox").classList.remove("hidden");
+      $("clearTokenBtn").classList.toggle("hidden", !hasToken);
+      if (!hasToken) $("ghTokenInput").value = "";
+    }
+  }
+
+  function setUpdateBar(mode, message, runUrl = null) {
+    const bar = $("updateProgressBar");
+    bar.classList.remove("hidden", "is-success", "is-error");
+    if (mode === "success") bar.classList.add("is-success");
+    if (mode === "error") bar.classList.add("is-error");
+    $("updateProgressText").textContent = message;
+    const link = $("updateRunLink");
+    if (runUrl) {
+      link.href = runUrl;
+      link.classList.remove("hidden");
+    } else {
+      link.classList.add("hidden");
+    }
+  }
+
+  function setRefreshButtonBusy(busy) {
+    state.isUpdating = busy;
+    const btn = $("manualRefreshBtn");
+    btn.disabled = busy;
+    btn.classList.toggle("is-spinning", busy);
+    $("refreshBtnText").textContent = busy ? "更新中..." : "更新";
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function triggerCloudWorkflowUpdate(token) {
+    if (state.isUpdating) return;
+    $("refreshModal").classList.add("hidden");
+    setRefreshButtonBusy(true);
+    setUpdateBar("loading", "正在送出雲端更新指令至 GitHub Actions...");
+
+    const dispatchStartMs = Date.now();
+    const prevUpdatedAt = state.data?.meta?.updatedAt || "";
+    const headers = {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
+
+    try {
+      const dispatchRes = await fetch(
+        `https://api.github.com/repos/${GH_REPO}/actions/workflows/${GH_WORKFLOW}/dispatches`,
+        {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ ref: "main" }),
+        }
+      );
+
+      if (dispatchRes.status === 401 || dispatchRes.status === 403) {
+        throw new Error("GitHub Token 無效或權限不足（請確認已勾選 Actions: Read and write 權限）。");
+      }
+      if (!dispatchRes.ok) {
+        const errText = await dispatchRes.text().catch(() => "");
+        throw new Error(`觸發失敗（HTTP ${dispatchRes.status}）${errText ? "：" + errText.slice(0, 80) : ""}`);
+      }
+
+      setUpdateBar("loading", "已送出更新指令！正在等待 GitHub Actions 啟動執行（約 30–45 秒）...");
+
+      // Poll workflow run status up to ~3 minutes
+      let matchedRun = null;
+      const maxAttempts = 36;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        await sleep(5000);
+        const runsRes = await fetch(
+          `https://api.github.com/repos/${GH_REPO}/actions/workflows/${GH_WORKFLOW}/runs?per_page=5&t=${Date.now()}`,
+          { headers, cache: "no-store" }
+        );
+        if (!runsRes.ok) continue;
+        const runsJson = await runsRes.json();
+        const runs = runsJson.workflow_runs || [];
+
+        if (!matchedRun) {
+          matchedRun = runs.find(
+            (r) => r.event === "workflow_dispatch" && new Date(r.created_at).getTime() >= dispatchStartMs - 20000
+          );
+        } else {
+          const updated = runs.find((r) => r.id === matchedRun.id);
+          if (updated) matchedRun = updated;
+        }
+
+        if (!matchedRun) {
+          setUpdateBar("loading", `已送出指令，等待雲端排程啟動中（${attempt * 5} 秒）...`);
+          continue;
+        }
+
+        if (matchedRun.status === "queued" || matchedRun.status === "waiting") {
+          setUpdateBar("loading", `雲端機器人排隊中（${attempt * 5} 秒）...`, matchedRun.html_url);
+        } else if (matchedRun.status === "in_progress") {
+          setUpdateBar("loading", `正在抓取最新台股、期貨、美股、新聞與 PTT 並部署至 Firebase（${attempt * 5} 秒）...`, matchedRun.html_url);
+        } else if (matchedRun.status === "completed") {
+          if (matchedRun.conclusion === "success") {
+            setUpdateBar("loading", "部署完成！正在拉取最新資料刷新畫面...", matchedRun.html_url);
+            // Retry fetch briefly in case Firebase CDN is still propagating
+            for (let retry = 0; retry < 4; retry++) {
+              await sleep(2200);
+              await loadData();
+              if (state.data?.meta?.updatedAt && state.data.meta.updatedAt !== prevUpdatedAt) break;
+            }
+            const latestLabel = state.data?.meta?.updatedAtDisplay || "剛剛";
+            setUpdateBar("success", `✅ 雲端更新成功！畫面已切換至最新資料（${latestLabel}）`, matchedRun.html_url);
+            setRefreshButtonBusy(false);
+            return;
+          } else {
+            throw new Error(`雲端更新任務執行異常（狀態：${matchedRun.conclusion || "failed"}），請點擊右側查看紀錄。`);
+          }
+        }
+      }
+
+      // Timeout fallback: reload JSON anyway
+      await loadData();
+      setUpdateBar(
+        "loading",
+        "雲端任務仍在執行中，稍後可點「更新 ➔ 重新讀取已發布資料」或查看 GitHub Actions 紀錄。",
+        matchedRun?.html_url || `https://github.com/${GH_REPO}/actions`
+      );
+    } catch (err) {
+      setUpdateBar("error", `⚠️ ${err.message || "雲端更新失敗"}`, `https://github.com/${GH_REPO}/actions`);
+    } finally {
+      setRefreshButtonBusy(false);
+    }
+  }
+
+  function bindManualRefreshEvents() {
+    const refreshModal = $("refreshModal");
+
+    $("manualRefreshBtn").addEventListener("click", () => {
+      if (state.isUpdating) return;
+      syncRefreshModalUI(false);
+      refreshModal.classList.remove("hidden");
+    });
+
+    $("closeRefreshModalBtn").addEventListener("click", () => refreshModal.classList.add("hidden"));
+    $("refreshModalBackdrop").addEventListener("click", () => refreshModal.classList.add("hidden"));
+
+    $("editTokenToggleBtn").addEventListener("click", () => {
+      syncRefreshModalUI(true);
+      $("ghTokenInput").focus();
+    });
+
+    $("clearTokenBtn").addEventListener("click", () => {
+      setStoredGhToken("");
+      syncRefreshModalUI(true);
+    });
+
+    $("triggerCloudUpdateBtn").addEventListener("click", () => {
+      const token = getStoredGhToken();
+      if (!token) {
+        syncRefreshModalUI(true);
+        return;
+      }
+      triggerCloudWorkflowUpdate(token);
+    });
+
+    $("saveAndRunTokenBtn").addEventListener("click", () => {
+      const token = $("ghTokenInput").value.trim();
+      if (!token) {
+        $("ghTokenInput").focus();
+        return;
+      }
+      setStoredGhToken(token);
+      syncRefreshModalUI(false);
+      triggerCloudWorkflowUpdate(token);
+    });
+
+    $("reloadJsonOnlyBtn").addEventListener("click", async () => {
+      refreshModal.classList.add("hidden");
+      setRefreshButtonBusy(true);
+      setUpdateBar("loading", "正在重新讀取 Firebase 最新已發布資料...");
+      await loadData();
+      const latestLabel = state.data?.meta?.updatedAtDisplay || "最新";
+      setUpdateBar("success", `✅ 已重新載入雲端資料（更新時間：${latestLabel}）`);
+      setRefreshButtonBusy(false);
+    });
+
+    $("dismissUpdateBarBtn").addEventListener("click", () => {
+      $("updateProgressBar").classList.add("hidden");
+    });
   }
 
   document.addEventListener("DOMContentLoaded", () => {

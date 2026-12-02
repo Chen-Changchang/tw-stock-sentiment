@@ -40,6 +40,10 @@
           <span class="ticker-change mono" id="headerTaiexChange">--</span>
         </div>
         <div class="topbar-btns">
+          <button id="manualRefreshBtn" class="btn-refresh" type="button" title="手動觸發更新最新台股與新聞資料">
+            <span class="refresh-ico" id="refreshBtnIcon">↻</span>
+            <span id="refreshBtnText">更新</span>
+          </button>
           <button id="paletteToggleBtn" class="btn-ghost" type="button" title="切換台股（紅漲綠跌）與美股（綠漲紅跌）配色">
             <span id="paletteToggleLabel">紅漲綠跌</span>
           </button>
@@ -58,6 +62,16 @@
 
   <main class="container">
     <div id="statusBanner" class="status-banner hidden" role="alert"></div>
+    <div id="updateProgressBar" class="update-progress-bar hidden" role="status" aria-live="polite">
+      <div class="upb-left">
+        <span class="upb-spinner" id="updateSpinner"></span>
+        <span id="updateProgressText">準備觸發雲端資料更新...</span>
+      </div>
+      <div class="upb-actions">
+        <a id="updateRunLink" class="upb-link hidden" href="https://github.com/Chen-Changchang/tw-stock-sentiment/actions" target="_blank" rel="noopener noreferrer">查看紀錄 ↗</a>
+        <button id="dismissUpdateBarBtn" type="button" class="upb-close" aria-label="關閉提示">✕</button>
+      </div>
+    </div>
 
     <!-- SECTION 1: HERO GAUGE + 5 FACTORS -->
     <section id="sec-overview" class="grid-hero scroll-anchor">
@@ -539,6 +553,57 @@
       <span>籌碼回測</span>
     </a>
   </nav>
+
+  <!-- Manual Update Modal -->
+  <div id="refreshModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="refreshModalTitle">
+    <div class="modal-backdrop" id="refreshModalBackdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="refreshModalTitle">手動更新台股情緒資料</h3>
+        <button id="closeRefreshModalBtn" type="button" class="btn-close" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="refresh-action-card">
+          <div class="rac-head">
+            <h4>🚀 一鍵雲端重抓並部署（推薦）</h4>
+            <span id="tokenStatusPill" class="pill-subtle">尚未設定 Token</span>
+          </div>
+          <p class="rac-desc">直接透過 GitHub Actions 抓取最新證交所、期交所、美股、新聞與 PTT 資料並更新至 Firebase（約 30–45 秒自動刷新畫面）。</p>
+
+          <div id="tokenConfiguredBox" class="token-configured hidden">
+            <button id="triggerCloudUpdateBtn" type="button" class="btn-primary full-btn">↻ 立即雲端抓取最新資料</button>
+            <div class="token-manage-row">
+              <span class="muted small">已於本瀏覽器安全儲存專屬 Token</span>
+              <button id="editTokenToggleBtn" type="button" class="btn-link">更換 / 清除 Token</button>
+            </div>
+          </div>
+
+          <div id="tokenSetupBox" class="token-setup-box">
+            <label for="ghTokenInput" class="input-label">一次性設定 GitHub Fine-grained Token（僅存在本機瀏覽器 <code>localStorage</code>）：</label>
+            <div class="token-input-row">
+              <input id="ghTokenInput" type="password" placeholder="貼上 github_pat_... 或 ghp_..." autocomplete="off" />
+              <button id="saveAndRunTokenBtn" type="button" class="btn-primary">儲存並更新</button>
+            </div>
+            <div class="token-help-steps">
+              <span>怎麼取得？點擊 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">建立 Token ↗</a> ➔ Repository access 選 <strong>Only select repositories</strong>（勾選 <code>tw-stock-sentiment</code>）➔ Permissions 的 <strong>Actions</strong> 選 <strong>Read and write</strong> ➔ 產生後貼上即可。</span>
+            </div>
+            <button id="clearTokenBtn" type="button" class="btn-danger-ghost hidden">清除已儲存的 Token</button>
+          </div>
+        </div>
+
+        <div class="refresh-quick-grid">
+          <button id="reloadJsonOnlyBtn" type="button" class="btn-secondary-card">
+            <strong>🔄 重新讀取已發布資料</strong>
+            <span>免 Token，立刻拉取 Firebase 最新快取版本</span>
+          </button>
+          <a class="btn-secondary-card" href="https://github.com/Chen-Changchang/tw-stock-sentiment/actions/workflows/update-sentiment.yml" target="_blank" rel="noopener noreferrer">
+            <strong>⚙️ 前往 GitHub 手動執行 ↗</strong>
+            <span>免 Token，直接在網頁點「Run workflow」</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Methodology Modal -->
   <div id="methodologyModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
