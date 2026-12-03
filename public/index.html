@@ -161,35 +161,7 @@
       </article>
     </section>
 
-    <!-- SECTION 2: PERSONAL WATCHLIST (localStorage) -->
-    <section id="sec-watchlist" class="card watchlist-card scroll-anchor">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">我的自選股即時監控 <span class="badge-local">本機儲存</span></h2>
-          <p class="card-subtitle">輸入任意上市台股代號或名稱（例：2330、鴻海、00878），自動追蹤今日漲跌與相關多空新聞</p>
-        </div>
-      </div>
-
-      <div class="watchlist-controls">
-        <div class="watchlist-input-wrap">
-          <input id="watchlistInput" type="text" list="stockSuggestions" placeholder="輸入代號或股名新增自選股..." autocomplete="off" />
-          <datalist id="stockSuggestions"></datalist>
-          <button id="addWatchlistBtn" type="button" class="btn-primary">＋ 加入</button>
-        </div>
-        <div class="quick-picks">
-          <span class="quick-label">快速加入：</span>
-          <button type="button" class="quick-chip" data-add-stock="2330">2330 台積電</button>
-          <button type="button" class="quick-chip" data-add-stock="2317">2317 鴻海</button>
-          <button type="button" class="quick-chip" data-add-stock="2454">2454 聯發科</button>
-          <button type="button" class="quick-chip" data-add-stock="0050">0050</button>
-          <button type="button" class="quick-chip" data-add-stock="00878">00878</button>
-        </div>
-      </div>
-
-      <div id="watchlistGrid" class="watchlist-grid"></div>
-    </section>
-
-    <!-- SECTION 3: BULLISH / BEARISH NEWS LISTS & SENTIMENT SHARE -->
+    <!-- SECTION 2: BULLISH / BEARISH NEWS LISTS & SENTIMENT SHARE -->
     <section id="sec-news" class="card news-hub-card scroll-anchor">
       <div class="card-header news-hub-header">
         <div>
@@ -562,10 +534,6 @@
       <span class="mnav-ico">🌡️</span>
       <span>溫度計</span>
     </a>
-    <a href="#sec-watchlist" class="mnav-item" data-target="sec-watchlist">
-      <span class="mnav-ico">⭐</span>
-      <span>自選股</span>
-    </a>
     <a href="#sec-news" class="mnav-item" data-target="sec-news">
       <span class="mnav-ico">📰</span>
       <span>多空新聞</span>
@@ -577,6 +545,10 @@
     <a href="#sec-market" class="mnav-item" data-target="sec-market">
       <span class="mnav-ico">📊</span>
       <span>籌碼回測</span>
+    </a>
+    <a href="stock.html" class="mnav-item">
+      <span class="mnav-ico">🔍</span>
+      <span>個股診斷</span>
     </a>
   </nav>
 

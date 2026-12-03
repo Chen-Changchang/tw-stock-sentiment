@@ -1,11 +1,9 @@
 (() => {
   "use strict";
 
-  const WATCHLIST_KEY = "tw_pulse_watchlist_v1";
   const GH_TOKEN_KEY = "tw_pulse_gh_pat_v1";
   const GH_REPO = "Chen-Changchang/tw-stock-sentiment";
   const GH_WORKFLOW = "update-sentiment.yml";
-  const DEFAULT_WATCHLIST = ["2330", "2317", "2454"];
   const isMobileViewport = () => window.matchMedia("(max-width: 820px)").matches;
 
   const state = {
@@ -17,7 +15,6 @@
     selectedSource: "all",
     selectedKeyword: "",
     selectedTopic: "",
-    watchlist: loadWatchlist(),
     isUpdating: false,
     charts: {
       gauge: null,
@@ -28,20 +25,6 @@
 
   function $(id) {
     return document.getElementById(id);
-  }
-
-  function loadWatchlist() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || "null");
-      if (Array.isArray(saved) && saved.length > 0) return saved;
-    } catch (_) {}
-    return [...DEFAULT_WATCHLIST];
-  }
-
-  function saveWatchlist() {
-    try {
-      localStorage.setItem(WATCHLIST_KEY, JSON.stringify(state.watchlist));
-    } catch (_) {}
   }
 
   function escapeHtml(str) {
@@ -118,7 +101,6 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       state.data = await res.json();
       initSourceFilterOptions();
-      initStockDatalist();
       syncNewsViewTabsUI();
       renderAll();
     } catch (err) {
@@ -134,7 +116,6 @@
     renderGlobalStrip();
     renderOverview();
     renderFactors();
-    renderWatchlist();
     renderAiDrivers();
     renderNewsPanel();
     renderNewsLists();
@@ -324,104 +305,6 @@
     const penalty = Number(state.data.overview.riskPenalty || 0);
     const penaltyStr = penalty > 0 ? ` − 避險警戒 ${penalty.toFixed(1)}` : "";
     $("formulaBreakdownText").textContent = `${contribSum}${penaltyStr} = ${Number(state.data.overview.compositeScore).toFixed(1)} 分`;
-  }
-
-  // --- Watchlist (localStorage) ---
-  function initStockDatalist() {
-    const lookup = state.data?.stockLookup || {};
-    const dl = $("stockSuggestions");
-    dl.innerHTML = Object.entries(lookup)
-      .slice(0, 1200)
-      .map(([code, info]) => `<option value="${escapeHtml(code)} ${escapeHtml(info.name)}"></option>`)
-      .join("");
-  }
-
-  function resolveStockCode(rawInput) {
-    const lookup = state.data?.stockLookup || {};
-    const clean = String(rawInput || "").trim();
-    if (!clean) return null;
-    const codeToken = clean.split(/\s+/)[0].toUpperCase();
-    if (lookup[codeToken]) return codeToken;
-    for (const [code, info] of Object.entries(lookup)) {
-      if (info.name === clean || info.name.includes(clean)) return code;
-    }
-    return codeToken;
-  }
-
-  function addWatchStock(rawInput) {
-    const code = resolveStockCode(rawInput);
-    if (!code) return;
-    if (!state.watchlist.includes(code)) {
-      state.watchlist.unshift(code);
-      if (state.watchlist.length > 12) state.watchlist.pop();
-      saveWatchlist();
-      renderWatchlist();
-    }
-  }
-
-  function renderWatchlist() {
-    const lookup = state.data?.stockLookup || {};
-    const allNews = state.data?.news?.allNews || [];
-    const grid = $("watchlistGrid");
-
-    if (!state.watchlist.length) {
-      grid.innerHTML = `<div class="empty-state">尚未加入自選股，可點擊上方快速加入按鈕或輸入台股代號。</div>`;
-      return;
-    }
-
-    grid.innerHTML = state.watchlist
-      .map((code) => {
-        const info = lookup[code] || { name: code, close: null, changePct: null };
-        const cleanName = info.name.replace(/-KY創?$/, "");
-        const matchedNews = allNews.filter((n) => {
-          const hay = `${n.title} ${n.summary || ""}`;
-          return hay.includes(code) || (cleanName.length >= 2 && hay.includes(cleanName));
-        });
-        const bullCnt = matchedNews.filter((n) => n.sentiment === "bullish").length;
-        const bearCnt = matchedNews.filter((n) => n.sentiment === "bearish").length;
-        const pct = info.changePct;
-        const pctClass = pct > 0 ? "bg-up-soft" : pct < 0 ? "bg-down-soft" : "val-flat";
-
-        return `
-          <div class="watch-item">
-            <div class="watch-top">
-              <div>
-                <div class="watch-name">${escapeHtml(info.name)}</div>
-                <div class="watch-code mono">${escapeHtml(code)}</div>
-              </div>
-              <button type="button" class="watch-remove" data-remove-stock="${escapeHtml(code)}" title="移除自選">✕</button>
-            </div>
-            <div class="watch-price-row mono">
-              <span class="watch-price">${info.close !== null ? Number(info.close).toFixed(2) : "--"}</span>
-              <span class="watch-pct ${pctClass}">${pct !== null ? formatSigned(pct, 2, "%") : "無報價"}</span>
-            </div>
-            <div class="watch-news-row">
-              <span>新聞：<strong class="is-bull-text">${bullCnt}多</strong> / <strong class="is-bear-text">${bearCnt}空</strong> (${matchedNews.length})</span>
-              <div style="display:flex;gap:6px;align-items:center;">
-                <a class="watch-news-btn" style="text-decoration:none;" href="stock.html?id=${escapeHtml(code)}">個股頁</a>
-                <button type="button" class="watch-news-btn" data-jump-stock="${escapeHtml(cleanName || code)}">看新聞</button>
-              </div>
-            </div>
-          </div>
-        `;
-      })
-      .join("");
-
-    grid.querySelectorAll("[data-remove-stock]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const code = btn.getAttribute("data-remove-stock");
-        state.watchlist = state.watchlist.filter((c) => c !== code);
-        saveWatchlist();
-        renderWatchlist();
-      });
-    });
-
-    grid.querySelectorAll("[data-jump-stock]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const kw = btn.getAttribute("data-jump-stock") || "";
-        jumpToNewsFilter({ search: kw });
-      });
-    });
   }
 
   // --- News Filter Jump Helper ---
@@ -1208,7 +1091,7 @@
   }
 
   function setupMobileScrollSpy() {
-    const links = Array.from(document.querySelectorAll(".mnav-item"));
+    const links = Array.from(document.querySelectorAll(".mnav-item[data-target]"));
     const sections = links.map((a) => $(a.getAttribute("data-target"))).filter(Boolean);
     if (!("IntersectionObserver" in window) || !sections.length) return;
 
@@ -1229,22 +1112,6 @@
   function bindEvents() {
     $("paletteToggleBtn").addEventListener("click", () => {
       applyPalette(state.palette === "tw" ? "us" : "tw");
-    });
-
-    // Watchlist add
-    $("addWatchlistBtn").addEventListener("click", () => {
-      addWatchStock($("watchlistInput").value);
-      $("watchlistInput").value = "";
-    });
-    $("watchlistInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        addWatchStock($("watchlistInput").value);
-        $("watchlistInput").value = "";
-      }
-    });
-    document.querySelectorAll("[data-add-stock]").forEach((btn) => {
-      btn.addEventListener("click", () => addWatchStock(btn.getAttribute("data-add-stock")));
     });
 
     // News share mode
