@@ -100,6 +100,8 @@
       const res = await fetch(`data/market-sentiment.json?t=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       state.data = await res.json();
+      window.__TW_PULSE_CTX__ = { page: "market", marketData: state.data };
+      window.dispatchEvent(new CustomEvent("twpulse:context-updated"));
       initSourceFilterOptions();
       syncNewsViewTabsUI();
       renderAll();

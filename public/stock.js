@@ -145,6 +145,13 @@
       const res = await fetch(`data/stocks/${encodeURIComponent(code)}.json?t=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       state.stockData = await res.json();
+      window.__TW_PULSE_CTX__ = {
+        page: "stock",
+        indexData: state.indexData,
+        stockData: state.stockData,
+        currentCode: state.currentCode,
+      };
+      window.dispatchEvent(new CustomEvent("twpulse:context-updated"));
       document.title = `${state.stockData.meta.code} ${state.stockData.meta.name}｜TW PULSE 個股情緒`;
       renderStockAll();
     } catch (err) {
