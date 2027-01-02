@@ -9,10 +9,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+TC:wght@400;500;600;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=20270101c" />
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" defer></script>
-  <script src="app.js" defer></script>
-  <script src="gemini-chat.js" defer></script>
+  <script src="app.js?v=20270101c" defer></script>
+  <script src="gemini-chat.js?v=20270101c" defer></script>
 </head>
 <body>
   <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
@@ -26,7 +26,8 @@
         <div class="brand-text">
           <h1 class="brand-title">TW PULSE <span class="brand-sub">台股市場情緒儀表板</span></h1>
           <div class="brand-meta">
-            <span class="live-dot"></span>
+            <span id="liveDot" class="live-dot"></span>
+            <span id="freshnessBadge" class="freshness-pill">檢查中</span>
             <span id="updatedAtText">載入真實資料中...</span>
             <span class="meta-divider hide-mobile">·</span>
             <span id="aiEngineBadge" class="engine-pill">詞典模式</span>
@@ -53,6 +54,7 @@
             <span id="paletteToggleLabel">紅漲綠跌</span>
           </button>
           <button id="methodologyBtn" class="btn-ghost" type="button">說明</button>
+          <button type="button" class="btn-ai-topbar js-open-ai" title="開啟 Gemini AI 問答助理">✨ AI</button>
         </div>
       </div>
     </div>
@@ -93,6 +95,7 @@
         </div>
 
         <div class="gauge-wrap">
+          <div id="gaugeLoading" class="gauge-loading">載入情緒分數中…</div>
           <div id="sentimentGaugeChart" class="chart-gauge"></div>
         </div>
 
@@ -168,6 +171,7 @@
         <div>
           <h2 class="card-title">利多／利空新聞列表與情緒概估占比</h2>
           <p class="card-subtitle" id="newsHubSubtitle">整合鉅亨網、Yahoo 奇摩股市、Google 新聞即時報導，支援加權強度與則數占比切換</p>
+          <p class="news-funnel-note mono" id="newsFunnelNote"></p>
         </div>
         <div class="share-mode-switch" role="tablist" aria-label="情緒占比切換">
           <button type="button" class="mode-btn active" data-share-mode="weighted">強度加權占比</button>
@@ -318,7 +322,7 @@
           <div class="card-header">
             <div>
               <h2 class="card-title">利多／利空題材分類雷達</h2>
-              <p class="card-subtitle">五大核心題材今日多空新聞占比（點擊題材可篩選新聞）</p>
+              <p class="card-subtitle">五大核心題材今日多空新聞占比（單則新聞可跨題材重複歸類，故五項合計可能大於去重總數；點擊可篩選）</p>
             </div>
             <span class="pill-subtle">5 大主軸</span>
           </div>

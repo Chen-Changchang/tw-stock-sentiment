@@ -129,8 +129,8 @@
   }
 
   async function resolveCandidateModels(apiKey) {
-    const fallbackLite = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
-    const fallbackFlash = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+    const fallbackLite = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-helium"];
+    const fallbackFlash = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite"];
 
     if (!chatState.resolvedModels) {
       try {
@@ -373,6 +373,46 @@
     }
   }
 
+  function buildExternalGeminiPrompt(customQ = "") {
+    const ctx = getCtx();
+    const ctxText = ctx?.page === "stock" ? buildStockCompactContext(ctx) : buildMarketCompactContext(ctx?.marketData);
+    const q = (customQ || "").trim() || (ctx?.page === "stock"
+      ? "請根據以上個股數據，用白話幫我總結多空關鍵、為什麼建議部位 Y% 是這個數字，以及進出場要注意什麼風險？"
+      : "請根據以上台股大盤數據，用白話幫我總結今日多空分歧、籌碼風險與近期操作節奏建議？");
+    return `${ctxText}\n\n【我的問題】\n${q}\n\n（請以繁體中文簡潔回答）`;
+  }
+
+  async function launchFreeExternalGemini(customQ = "") {
+    const prompt = buildExternalGeminiPrompt(customQ);
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(prompt);
+        copied = true;
+      }
+    } catch (_) {}
+    if (!copied) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = prompt;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch (_) {}
+    }
+    chatState.messages.push({
+      role: "model",
+      text: copied
+        ? "✅ 已自動複製目前儀表板的精簡數據與問題！正在開啟免費 Gemini 網頁，進去後直接「貼上」即可零門檻發問（完全免 API Key）。"
+        : "🌐 正在開啟 Gemini 網頁，請於頁內貼上您想詢問的個股或大盤問題。",
+    });
+    renderMessages();
+    window.open("https://gemini.google.com/app", "_blank", "noopener,noreferrer");
+  }
+
   function renderMessages() {
     const list = $("gcMessages");
     if (!list) return;
@@ -380,11 +420,15 @@
     if (!chatState.messages.length) {
       list.innerHTML = `
         <div class="gc-welcome">
-          <div class="gc-welcome-title">🌿 省額度 AI 助理已就緒</div>
-          <p>預設使用 <strong>Flash-Lite 高額度輕量模型</strong>、自動精簡壓縮儀表板核心數據（每次僅約 500–900 tokens）、預設關閉聯網搜尋且僅帶入近 3 輪記憶，幫你把免費額度省到極致。</p>
-          <p class="gc-welcome-note">※ 僅供量化研究輔助，非投資建議；免費版 API 請勿輸入個人帳號或真實資產隱私。</p>
+          <div class="gc-welcome-title">🌿 兩種方式都能問 AI（免金鑰也能用！）</div>
+          <p><strong>方式 1（免金鑰・零門檻）：</strong>點下方按鈕直接複製本頁核心數據並開啟免費 Gemini 網頁貼上發問。</p>
+          <button type="button" id="gcWelcomeExtBtn" class="gc-ext-btn">🌐 免金鑰帶題開 Gemini（自動帶入本頁數據）</button>
+          <p style="margin-top:8px;"><strong>方式 2（站內對話）：</strong>設定免費 Google AI Studio Key，直接在抽屜內一鍵發問（自動壓縮上下文省 90% 額度）。</p>
+          <p class="gc-welcome-note">※ 僅供量化研究輔助，非投資建議。</p>
         </div>
       `;
+      const extBtn = $("gcWelcomeExtBtn");
+      if (extBtn) extBtn.addEventListener("click", () => launchFreeExternalGemini($("gcInput")?.value || ""));
       return;
     }
 
@@ -637,7 +681,7 @@
         <div id="gcQuickChips" class="gc-chips"></div>
 
         <form id="gcComposer" class="gc-composer">
-          <textarea id="gcInput" rows="1" placeholder="問大盤籌碼、Alpha-Seeker 評級或進出場紀律..." maxlength="600"></textarea>
+          <textarea id="gcInput" rows="1" placeholder="輸入問題（例：台積電籌碼）" maxlength="600"></textarea>
           <button id="gcSendBtn" type="submit" class="gc-send-btn" aria-label="送出">➤</button>
         </form>
       </aside>
@@ -646,6 +690,9 @@
     document.body.insertAdjacentHTML("beforeend", html);
 
     $("geminiFab").addEventListener("click", () => toggleDrawer(!chatState.isOpen));
+    document.querySelectorAll(".js-open-ai").forEach((btn) => {
+      btn.addEventListener("click", () => toggleDrawer(!chatState.isOpen));
+    });
     $("gcCloseBtn").addEventListener("click", () => toggleDrawer(false));
     $("geminiDrawerBackdrop").addEventListener("click", () => toggleDrawer(false));
 

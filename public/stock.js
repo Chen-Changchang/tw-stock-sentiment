@@ -2,17 +2,78 @@
   "use strict";
 
   const GH_TOKEN_KEY = "tw_pulse_gh_pat_v1";
+  const LOCAL_WATCHLIST_KEY = "tw_pulse_local_watchlist_v1";
+  const RISK_MODE_KEY = "tw_pulse_risk_mode_v1";
   const GH_REPO = "Chen-Changchang/tw-stock-sentiment";
   const GH_WORKFLOW = "update-sentiment.yml";
   const isMobileViewport = () => window.matchMedia("(max-width: 820px)").matches;
+
+  function loadLocalFavorites() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LOCAL_WATCHLIST_KEY) || "[]");
+      return Array.isArray(raw) ? raw.map((x) => String(x).trim().toUpperCase()).filter(Boolean) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveLocalFavorites(codes) {
+    try {
+      const uniq = Array.from(new Set((codes || []).map((x) => String(x).trim().toUpperCase()).filter(Boolean)));
+      localStorage.setItem(LOCAL_WATCHLIST_KEY, JSON.stringify(uniq));
+      state.localFavorites = uniq;
+    } catch (_) {}
+  }
+
+  function evaluateDataFreshness(updatedAtIso, marketDateStr) {
+    const now = new Date();
+    const twNow = new Date(now.getTime() + (8 * 60 + now.getTimezoneOffset()) * 60000);
+    const day = twNow.getDay();
+    const hhmm = twNow.getHours() * 100 + twNow.getMinutes();
+    const mmdd = `${String(twNow.getMonth() + 1).padStart(2, "0")}-${String(twNow.getDate()).padStart(2, "0")}`;
+    const isHoliday = day === 0 || day === 6 || mmdd === "01-01";
+    const isTradingHours = !isHoliday && hhmm >= 900 && hhmm <= 1330;
+
+    let ageHours = null;
+    if (updatedAtIso) {
+      const ts = new Date(updatedAtIso).getTime();
+      if (Number.isFinite(ts)) ageHours = Math.max(0, (Date.now() - ts) / 3600000);
+    }
+    const ageLabel = ageHours === null
+      ? ""
+      : ageHours < 1
+        ? `${Math.max(1, Math.round(ageHours * 60))} 分鐘前`
+        : `${ageHours.toFixed(1)} 小時前`;
+
+    if (isHoliday) {
+      return {
+        level: ageHours !== null && ageHours > 18 ? "old" : "stale",
+        badge: `休市／非即時${ageLabel ? ` · ${ageLabel}` : ""}`,
+        title: `台股休市中（最新收盤日：${marketDateStr || "--"}）`,
+      };
+    }
+    if (ageHours !== null && ageHours > 12) {
+      return { level: "old", badge: `非即時 · 已逾 ${ageHours.toFixed(0)} 小時`, title: "資料已逾 12 小時，非即時報價" };
+    }
+    if (isTradingHours && (ageHours === null || ageHours <= 2)) {
+      return { level: "fresh", badge: `盤中更新 · ${ageLabel || "剛剛"}`, title: "台股盤中資料" };
+    }
+    return {
+      level: ageHours !== null && ageHours > 6 ? "stale" : "fresh",
+      badge: `盤後休市${ageLabel ? ` · ${ageLabel}` : ""}`,
+      title: `非盤中交易時段（收盤日：${marketDateStr || "--"}）`,
+    };
+  }
 
   const state = {
     indexData: null,
     stockLookup: {},
     draftStocks: [],
+    localFavorites: loadLocalFavorites(),
     currentCode: null,
     stockData: null,
     sortBy: "exposure",
+    riskMode: localStorage.getItem(RISK_MODE_KEY) || "trial",
     palette: localStorage.getItem("tw_pulse_palette") || "tw",
     shareMode: "weighted",
     newsView: isMobileViewport() ? "bullish" : "split",
@@ -108,6 +169,18 @@
       state.indexData = await res.json();
 
       $("stockUpdatedAt").textContent = `更新：${state.indexData.updatedAtDisplay || ""}`;
+      const freshness = evaluateDataFreshness(state.indexData.updatedAt, state.indexData?.stocks?.[0]?.date);
+      const sDot = $("stockLiveDot");
+      const sBadge = $("stockFreshnessBadge");
+      if (sDot) {
+        sDot.classList.remove("is-fresh", "is-stale", "is-old");
+        sDot.classList.add(`is-${freshness.level}`);
+      }
+      if (sBadge) {
+        sBadge.textContent = freshness.badge;
+        sBadge.title = freshness.title;
+        sBadge.className = `freshness-pill is-${freshness.level}`;
+      }
       const aiBadge = $("stockAiBadge");
       const engine = state.indexData.aiEngine || "lexicon";
       if (engine !== "lexicon") {
@@ -161,10 +234,85 @@
     }
   }
 
+  function calcL2CoefFromBullwhip(pp) {
+    const v = Number(pp);
+    if (!Number.isFinite(v)) return 0.8;
+    if (v <= -5) return 1.0;
+    if (v <= 5) return 0.8;
+    if (v <= 15) return 0.55;
+    return 0.3;
+  }
+
+  function calcL3CoefFromFive(f) {
+    const n = Number(f || 0);
+    if (n >= 5) return 1.0;
+    if (n === 4) return 0.8;
+    if (n === 3) return 0.55;
+    if (n === 2) return 0.35;
+    if (n === 1) return 0.25;
+    return 0.2;
+  }
+
+  function computeEffectiveExposure({ strictY, rawY, fiveScore, compositeScore, g6Triggered }) {
+    const sY = Number(strictY || 0);
+    const rY = Number(rawY || 0);
+    const f5 = Number(fiveScore || 0);
+    const score = Number(compositeScore || 0);
+
+    if (state.riskMode === "strict" || sY > 0) {
+      return { yPct: sY, isTrialRelaxed: false, tierLabel: null, multiplierLabel: null };
+    }
+    if (g6Triggered || score < 55) {
+      return { yPct: 0, isTrialRelaxed: false, tierLabel: null, multiplierLabel: null };
+    }
+    if (f5 === 2) {
+      return {
+        yPct: Math.min(20, Math.max(5, Math.round(rY * 0.5))),
+        isTrialRelaxed: true,
+        tierLabel: "輕倉分批試單",
+        multiplierLabel: "50% 折算（2/5 共振）",
+      };
+    }
+    if (f5 === 1 && score >= 55) {
+      return {
+        yPct: Math.min(12, Math.max(5, Math.round(rY * 0.4))),
+        isTrialRelaxed: true,
+        tierLabel: "小倉試單參考",
+        multiplierLabel: "40% 折算（1/5＋情緒偏多）",
+      };
+    }
+    if (f5 === 0 && score >= 60) {
+      return {
+        yPct: Math.min(8, Math.max(5, Math.round(rY * 0.25))),
+        isTrialRelaxed: true,
+        tierLabel: "極輕倉觀察",
+        multiplierLabel: "25% 折算（情緒強勢觀察）",
+      };
+    }
+    return { yPct: 0, isTrialRelaxed: false, tierLabel: null, multiplierLabel: null };
+  }
+
+  function getSummaryExposure(s) {
+    const envCoef = Number(state.indexData?.l1Macro?.envCoef || 0.85);
+    const l2Coef = calcL2CoefFromBullwhip(s.bullwhipPp);
+    const l3Coef = calcL3CoefFromFive(s.fiveInOneScore);
+    const approxRaw = Number((100 * envCoef * l2Coef * l3Coef).toFixed(1));
+    return computeEffectiveExposure({
+      strictY: s.maxExposurePct || 0,
+      rawY: approxRaw,
+      fiveScore: s.fiveInOneScore || 0,
+      compositeScore: s.compositeScore || 0,
+      g6Triggered: false,
+    }).yPct;
+  }
+
   function renderSelectorStrip() {
     const list = (state.indexData?.stocks || []).slice();
-    if (state.sortBy === "exposure") {
-      list.sort((a, b) => (b.maxExposurePct || 0) - (a.maxExposurePct || 0) || b.compositeScore - a.compositeScore);
+    const favSet = new Set(state.localFavorites || []);
+    if (state.sortBy === "favorites") {
+      list.sort((a, b) => (favSet.has(b.code) ? 1 : 0) - (favSet.has(a.code) ? 1 : 0) || b.compositeScore - a.compositeScore);
+    } else if (state.sortBy === "exposure") {
+      list.sort((a, b) => getSummaryExposure(b) - getSummaryExposure(a) || b.compositeScore - a.compositeScore);
     } else if (state.sortBy === "score") {
       list.sort((a, b) => b.compositeScore - a.compositeScore);
     } else if (state.sortBy === "change") {
@@ -177,10 +325,13 @@
         const active = s.code === state.currentCode ? "is-active" : "";
         const chgCls = s.changePct > 0 ? "val-up" : s.changePct < 0 ? "val-down" : "val-flat";
         const scColor = getScoreColor(s.compositeScore);
-        const yTag = s.maxExposurePct !== undefined ? `<span class="sp-y">Y:${s.maxExposurePct}%</span>` : "";
+        const starTag = favSet.has(s.code) ? `<span class="sp-star" title="本機自選收藏">⭐</span>` : "";
+        const dispY = getSummaryExposure(s);
+        const yCls = dispY > 0 ? "sp-y is-pos" : "sp-y";
+        const yTag = s.maxExposurePct !== undefined ? `<span class="${yCls}">Y:${dispY}%</span>` : "";
         return `
           <button type="button" class="stock-pill-btn ${active}" data-stock-code="${escapeHtml(s.code)}">
-            <span class="sp-name">${escapeHtml(s.name)} <small class="mono">${escapeHtml(s.code)}</small> ${yTag}</span>
+            <span class="sp-name">${starTag}${escapeHtml(s.name)} <small class="mono">${escapeHtml(s.code)}</small> ${yTag}</span>
             <span class="sp-metrics mono">
               <strong style="color:${scColor}">${Number(s.compositeScore).toFixed(0)}分</strong>
               <span class="${chgCls}">${formatSigned(s.changePct, 2, "%")}</span>
@@ -221,11 +372,31 @@
     }
     sec.classList.remove("hidden");
 
-    const yPct = Number(ad.maxExposurePct || 0);
+    const strictY = Number(ad.maxExposurePct || 0);
+    const rawCalcY = ad.rawExposurePct !== undefined
+      ? Number(ad.rawExposurePct)
+      : Number((100 * Number(ad.l1?.envCoef || 0) * Number(ad.l2?.l2Coef || 0) * Number(ad.l3?.coef || 0) * Number(ad.gateDiscount || 0)).toFixed(1));
+    const g6Hit = Boolean((ad.gates || []).find((g) => g.id === "G6" && g.triggered));
+    const stockScore = Number(
+      state.stockData?.overview?.compositeScore ?? state.stockData?.compositeScore ?? 0
+    );
+    const eff = computeEffectiveExposure({
+      strictY,
+      rawY: rawCalcY,
+      fiveScore: ad.l3?.fiveInOneScore || 0,
+      compositeScore: stockScore,
+      g6Triggered: g6Hit,
+    });
+    const yPct = eff.yPct;
+
+    document.querySelectorAll("#riskModeSwitch .risk-mode-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-risk-mode") === state.riskMode);
+    });
+
     $("stockDcsPill").textContent = `DCS ${Number(ad.dcsPct || 0).toFixed(0)}%`;
 
     const rBadge = $("alphaRatingBadge");
-    rBadge.textContent = ad.finalRating || "--";
+    rBadge.textContent = eff.isTrialRelaxed ? eff.tierLabel : (ad.finalRating || "--");
     rBadge.className = `sentiment-badge ${
       yPct >= 45 ? "bg-up-soft" : yPct === 0 ? "bg-down-soft" : ""
     }`;
@@ -237,7 +408,9 @@
       rBadge.style.color = "";
     }
 
-    $("alphaExposureBadge").textContent = `建議最高曝險 Y% = ${yPct}%`;
+    $("alphaExposureBadge").textContent = eff.isTrialRelaxed
+      ? `試單建議 Y% = ${yPct}%`
+      : `建議最高曝險 Y% = ${yPct}%`;
     $("chainL1Text").textContent = `${ad.l1.status} (${Number(ad.l1.envCoef).toFixed(2)})`;
     $("chainL2Text").textContent = `${ad.l2.l2Status} (${Number(ad.l2.l2Coef).toFixed(2)})`;
     $("chainL3Text").textContent = `${ad.l3.fiveInOneScore}/5 (${Number(ad.l3.coef).toFixed(2)})`;
@@ -245,7 +418,43 @@
     $("chainResultY").textContent = `${yPct}%`;
 
     $("tacticalGuidanceText").textContent = ad.tacticalGuidance || "";
-    $("exposureFormulaText").textContent = ad.exposureFormula ? `（${ad.exposureFormula}）` : "";
+    $("exposureFormulaText").textContent = ad.exposureFormula
+      ? `（${ad.exposureFormula} = ${rawCalcY.toFixed(1)}%${
+          eff.isTrialRelaxed
+            ? ` → 試單模式 ${eff.multiplierLabel} = ${yPct}%`
+            : yPct === 0 && rawCalcY > 0
+              ? " → 觸發歸零門檻 = 0%"
+              : ""
+        }）`
+      : "";
+
+    const zeroBox = $("zeroReasonBox");
+    if (zeroBox) {
+      if (eff.isTrialRelaxed) {
+        const fScore = Number(ad.l3?.fiveInOneScore || 0);
+        zeroBox.className = "zero-reason-box is-trial";
+        zeroBox.textContent = `🎯 分批試單模式說明：原始公式乘積為 ${rawCalcY.toFixed(1)}%，因 L3 五合一僅 ${fScore}/5，在「嚴格紀律」下會強制歸零為 0%；目前已依情緒強弱折算為 ${yPct}% 輕倉試單上限（停損請嚴守下方防守價，亦可隨時點右上切換回「🛡️ 嚴格紀律」）。`;
+        zeroBox.classList.remove("hidden");
+      } else if (yPct === 0) {
+        const reasons = [];
+        if (ad.zeroReason && state.riskMode === "strict") {
+          reasons.push(ad.zeroReason);
+        } else {
+          const fScore = Number(ad.l3?.fiveInOneScore || 0);
+          if (state.riskMode === "trial" && stockScore < 55) reasons.push(`綜合情緒僅 ${stockScore.toFixed(1)} 分（低於 55 分偏多試單門檻）`);
+          if (fScore <= 2) reasons.push(`L3 五合一僅 ${fScore}/5（未達 3/5 進場門檻）`);
+          if (g6Hit) reasons.push("觸發 G6 期望值／盈虧比風控閘門");
+          if (rawCalcY < 10) reasons.push(`折算部位 ${rawCalcY.toFixed(1)}% 低於 10% 最小建倉門檻`);
+          if (!reasons.length) reasons.push("未達紀律建倉門檻");
+        }
+        zeroBox.className = "zero-reason-box";
+        zeroBox.textContent = `⚠️ 歸零門檻說明：原始公式乘積為 ${rawCalcY.toFixed(1)}%，因「${reasons.join("、")}」，依風控紀律維持 0%（暫不建倉）。`;
+        zeroBox.classList.remove("hidden");
+      } else {
+        zeroBox.classList.add("hidden");
+        zeroBox.textContent = "";
+      }
+    }
 
     // Entry / Exit Plan
     const ee = ad.entryExit || {};
@@ -623,13 +832,17 @@
   }
 
   function renderGaugeChart() {
+    const loadEl = $("stockGaugeLoading");
+    if (loadEl) loadEl.classList.add("hidden");
     const chart = ensureChart("gauge", "stockGaugeChart");
     if (!chart) return;
     const score = Number(state.stockData.overview.compositeScore || 50);
     const c = getPaletteColors();
     const mobile = isMobileViewport();
 
+    // Disable animation so stock switching NEVER stalls/reads mid-animation (fixes 13.1/8.6 mismatch & 0.0 flash!)
     chart.setOption({
+      animation: false,
       backgroundColor: "transparent",
       series: [
         {
@@ -670,7 +883,7 @@
           },
           title: { offsetCenter: [0, "15%"], fontSize: 13, color: "#94a3b8" },
           detail: {
-            valueAnimation: true,
+            valueAnimation: false,
             fontSize: mobile ? 32 : 38,
             fontWeight: 800,
             fontFamily: "JetBrains Mono, monospace",
@@ -681,7 +894,7 @@
           data: [{ value: score, name: state.stockData.overview.label || "" }],
         },
       ],
-    });
+    }, true);
   }
 
   function renderPriceInstChart() {
@@ -1049,16 +1262,26 @@
         (s) => `
         <div class="draft-stock-row ${s.isNew ? "is-new" : ""}">
           <div class="dsr-info">
+            <button type="button" class="btn-star-draft ${s.starred ? "is-starred" : ""}" data-star-draft="${escapeHtml(s.code)}" title="加入或取消本機自選收藏">${s.starred ? "⭐" : "☆"}</button>
             <strong class="mono">${escapeHtml(s.code)}</strong>
             <span>${escapeHtml(s.name || s.code)}</span>
             ${s.sector ? `<small class="muted">${escapeHtml(s.sector)}</small>` : ""}
-            ${s.isNew ? `<span class="badge-local">待雲端抓取</span>` : ""}
+            ${s.isNew ? `<span class="badge-local">本機新增</span>` : ""}
           </div>
           <button type="button" class="btn-remove-stock" data-remove-draft="${escapeHtml(s.code)}">移除</button>
         </div>
       `
       )
       .join("");
+
+    listEl.querySelectorAll("[data-star-draft]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const code = btn.getAttribute("data-star-draft");
+        const target = state.draftStocks.find((x) => x.code === code);
+        if (target) target.starred = !target.starred;
+        renderDraftStocksList();
+      });
+    });
 
     listEl.querySelectorAll("[data-remove-draft]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1075,19 +1298,21 @@
   }
 
   function openManageStocksModal() {
+    const favSet = new Set(state.localFavorites || []);
     state.draftStocks = (state.indexData?.stocks || []).map((s) => ({
       code: s.code,
       name: s.name,
       sector: s.sector || "",
       isNew: false,
+      starred: favSet.has(s.code),
     }));
     showManageError("");
     $("addTrackedInput").value = "";
     const hasToken = Boolean((localStorage.getItem(GH_TOKEN_KEY) || "").trim());
     $("manageTokenInlineBox").classList.toggle("hidden", hasToken);
     $("manageTokenHint").textContent = hasToken
-      ? "✓ 已偵測本機 GitHub Token，儲存後直接雲端更新"
-      : "請先貼上 GitHub Token（與大盤頁共用）";
+      ? "✓ 已偵測本機 GitHub Token，可直接觸發雲端重抓"
+      : "選填：僅站長要更新雲端全站名單時需要貼上 Token";
     renderDraftStocksList();
     $("manageStocksModal").classList.remove("hidden");
   }
@@ -1128,9 +1353,10 @@
 
     state.draftStocks.unshift({
       code,
-      name: name || `${code}（雲端自動查名）`,
+      name: name || `${code}（待雲端查名）`,
       sector: "",
       isNew: true,
+      starred: true,
     });
     $("addTrackedInput").value = "";
     showManageError("");
@@ -1153,6 +1379,23 @@
         addDraftStockFromInput();
       }
     });
+
+    // Zero-Token Local Watchlist Save (works immediately for every visitor!)
+    const localSaveBtn = $("saveLocalWatchlistBtn");
+    if (localSaveBtn) {
+      localSaveBtn.addEventListener("click", () => {
+        const starredCodes = state.draftStocks.filter((s) => s.starred).map((s) => s.code);
+        saveLocalFavorites(starredCodes);
+        if (starredCodes.length) {
+          state.sortBy = "favorites";
+          const sortSel = $("stockSortSelect");
+          if (sortSel) sortSel.value = "favorites";
+        }
+        modal.classList.add("hidden");
+        renderSelectorStrip();
+        setUpdateBar("success", `⭐ 已於本機儲存 ${starredCodes.length} 檔自選收藏（免 Token，自選股已置頂顯示）`);
+      });
+    }
 
     $("saveTrackedStocksBtn").addEventListener("click", () => {
       if (!state.draftStocks.length) {
@@ -1205,6 +1448,18 @@
     $("stockSortSelect").addEventListener("change", (e) => {
       state.sortBy = e.target.value;
       renderSelectorStrip();
+    });
+
+    document.querySelectorAll("#riskModeSwitch .risk-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.getAttribute("data-risk-mode") === "strict" ? "strict" : "trial";
+        state.riskMode = mode;
+        try {
+          localStorage.setItem(RISK_MODE_KEY, mode);
+        } catch (_) {}
+        renderSelectorStrip();
+        if (state.stockData) renderAlphaDecision();
+      });
     });
 
     document.querySelectorAll(".mode-btn").forEach((btn) => {

@@ -9,10 +9,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+TC:wght@400;500;600;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=20270101c" />
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" defer></script>
-  <script src="stock.js" defer></script>
-  <script src="gemini-chat.js" defer></script>
+  <script src="stock.js?v=20270101c" defer></script>
+  <script src="gemini-chat.js?v=20270101c" defer></script>
 </head>
 <body>
   <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
@@ -26,7 +26,8 @@
         <div class="brand-text">
           <h1 class="brand-title">TW PULSE <span class="brand-sub">台股個股情緒儀表板</span></h1>
           <div class="brand-meta">
-            <span class="live-dot"></span>
+            <span id="stockLiveDot" class="live-dot"></span>
+            <span id="stockFreshnessBadge" class="freshness-pill">檢查中</span>
             <span id="stockUpdatedAt">載入個股精選池中...</span>
             <span class="meta-divider hide-mobile">·</span>
             <span id="stockAiBadge" class="engine-pill">詞典模式</span>
@@ -47,6 +48,7 @@
           <button id="paletteToggleBtn" class="btn-ghost" type="button">
             <span id="paletteToggleLabel">紅漲綠跌</span>
           </button>
+          <button type="button" class="btn-ai-topbar js-open-ai" title="開啟 Gemini AI 問答助理">✨ AI</button>
         </div>
       </div>
     </div>
@@ -57,12 +59,13 @@
         <div class="selector-sort-group">
           <select id="stockSortSelect" aria-label="排序方式">
             <option value="exposure">依建議曝險 Y%</option>
+            <option value="favorites">⭐ 優先顯示本機自選</option>
             <option value="score">依情緒高→低</option>
             <option value="default">清單順序</option>
             <option value="change">依漲跌幅</option>
           </select>
-          <button id="manageStocksBtn" type="button" class="btn-manage-stocks" title="新增或移除追蹤個股">
-            ⚙️ 管理個股
+          <button id="manageStocksBtn" type="button" class="btn-manage-stocks" title="本機收藏自選股（免 Token）或雲端管理追蹤名單">
+            ⭐ 自選／管理
           </button>
         </div>
         <div id="stockPillStrip" class="stock-pill-strip" role="tablist" aria-label="精選追蹤個股清單">
@@ -106,6 +109,7 @@
         </div>
 
         <div class="gauge-wrap">
+          <div id="stockGaugeLoading" class="gauge-loading">載入個股情緒中…</div>
           <div id="stockGaugeChart" class="chart-gauge"></div>
         </div>
 
@@ -162,6 +166,10 @@
           <p class="card-subtitle">結合 L1 宏觀環境 × L2 季報長鞭 × L3 五合一布林共振 × GATE 封頂器（方法論參考 MIT 開源 Alpha-Seeker V37）</p>
         </div>
         <div class="decision-badges">
+          <div id="riskModeSwitch" class="risk-mode-switch" role="group" aria-label="部位風控模式切換">
+            <button type="button" class="risk-mode-btn active" data-risk-mode="trial" title="五合一未滿 3/5 且情緒偏多時，提供輕倉分批試單參考比例">🎯 分批試單</button>
+            <button type="button" class="risk-mode-btn" data-risk-mode="strict" title="Alpha-Seeker V37 嚴格紀律：L3 五合一 ≤ 2/5 一律強制歸零">🛡️ 嚴格紀律</button>
+          </div>
           <span id="alphaRatingBadge" class="sentiment-badge">--</span>
           <span id="alphaExposureBadge" class="exposure-pill mono">最高曝險 Y% = --%</span>
         </div>
@@ -198,6 +206,7 @@
       <div class="tactical-banner">
         <div><strong>📌 戰術指導（§9.5 紀律字典）：</strong><span id="tacticalGuidanceText">--</span></div>
         <div class="tactical-sub">※ Y% 指本檔占「你的股票總部位上限」之比例，非總資產比例。<span id="exposureFormulaText" class="mono"></span></div>
+        <div id="zeroReasonBox" class="zero-reason-box hidden"></div>
       </div>
 
       <!-- Entry / Stop-Loss / §5 E1 3-Tranche Exit Cards -->
@@ -476,34 +485,43 @@
     <div class="modal-backdrop" id="manageStocksBackdrop"></div>
     <div class="modal-content">
       <div class="modal-header">
-        <h3 id="manageStocksTitle">⚙️ 管理追蹤個股清單 <span id="draftStockCountPill" class="pill-subtle mono">0 / 20</span></h3>
+        <h3 id="manageStocksTitle">⭐ 本機自選股 ＆ 雲端追蹤名單 <span id="draftStockCountPill" class="pill-subtle mono">0 / 20</span></h3>
         <button id="closeManageStocksBtn" type="button" class="btn-close" aria-label="關閉">✕</button>
       </div>
       <div class="modal-body">
         <p class="rac-desc" style="margin-bottom:10px;">
-          自由新增或移除任意台灣上市／上櫃個股或 ETF（最多 20 檔）。按下儲存後會透過 GitHub Actions 永久更新追蹤名單、自動查詢新股產業與財報並同步部署到網站！
+          <strong>免設定任何 Token！</strong>點選個股旁的「⭐ 收藏」或新增代號，即可直接存於本瀏覽器（<code>localStorage</code>）置頂顯示。若你是站長想讓雲端排程永久抓取新個股財報，再展開下方進階同步即可。
         </p>
 
         <div class="manage-add-row">
           <input id="addTrackedInput" type="text" list="allTwStocksDatalist" placeholder="輸入代號或股名（例：8299、廣達、00878）..." autocomplete="off" />
           <datalist id="allTwStocksDatalist"></datalist>
-          <button id="addDraftStockBtn" type="button" class="btn-primary">＋ 新增</button>
+          <button id="addDraftStockBtn" type="button" class="btn-primary">＋ 加入清單</button>
         </div>
         <div id="manageStocksError" class="manage-error hidden"></div>
 
         <div id="draftStocksList" class="draft-stocks-list"></div>
 
-        <div id="manageTokenInlineBox" class="token-setup-box hidden" style="margin-top:12px;">
-          <label for="manageGhTokenInput" class="input-label">本瀏覽器尚未儲存 GitHub Token（貼一次即可與大盤頁共用）：</label>
-          <div class="token-input-row">
-            <input id="manageGhTokenInput" type="password" placeholder="貼上 github_pat_..." autocomplete="off" />
-          </div>
+        <div class="manage-modal-footer" style="margin-top:12px;">
+          <span class="muted small">🔒 僅存本機瀏覽器，不需貼任何 Token</span>
+          <button id="saveLocalWatchlistBtn" type="button" class="btn-primary">⭐ 儲存本機自選（免 Token）</button>
         </div>
 
-        <div class="manage-modal-footer">
-          <span id="manageTokenHint" class="muted small">使用現有 GitHub Token，免變更權限</span>
-          <button id="saveTrackedStocksBtn" type="button" class="btn-primary">💾 儲存並立即更新雲端個股</button>
-        </div>
+        <details class="cloud-sync-details" style="margin-top:14px;">
+          <summary class="cloud-sync-summary">☁️ 進階（站長用）：透過 GitHub Actions 永久同步並抓取新個股財報</summary>
+          <div style="margin-top:10px;">
+            <div id="manageTokenInlineBox" class="token-setup-box hidden" style="margin-bottom:10px;">
+              <label for="manageGhTokenInput" class="input-label">GitHub Token（僅站長雲端觸發需要，與大盤頁共用）：</label>
+              <div class="token-input-row">
+                <input id="manageGhTokenInput" type="password" placeholder="貼上 github_pat_..." autocomplete="off" />
+              </div>
+            </div>
+            <div class="manage-modal-footer">
+              <span id="manageTokenHint" class="muted small">選填：僅站長同步雲端排程時使用</span>
+              <button id="saveTrackedStocksBtn" type="button" class="btn-ghost">☁️ 觸發雲端重抓並部署</button>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   </div>

@@ -170,19 +170,96 @@ def fetch_twse_fmtqik() -> List[Dict[str, Any]]:
 
 
 def fetch_taifex_pcr() -> List[Dict[str, Any]]:
-    data = http_get_json("https://openapi.taifex.com.tw/v1/PutCallRatio", timeout=20)
+    data = http_get_json("https://openapi.taifex.com.tw/v1/PutCallRatio", timeout=15)
     return data if isinstance(data, list) else []
+
+
+def fetch_taifex_pcr_finmind_fallback() -> List[Dict[str, Any]]:
+    start_d = (NOW_TW - dt.timedelta(days=10)).strftime("%Y-%m-%d")
+    rows = fetch_finmind("TaiwanOptionDaily", start_d, "TXO")
+    by_date: Dict[str, Dict[str, float]] = {}
+    for r in rows:
+        if str(r.get("trading_session", "")).strip() != "position":
+            continue
+        d = str(r.get("date", "")).strip()
+        cp = str(r.get("call_put", "")).strip().lower()
+        if not d or cp not in ("put", "call"):
+            continue
+        oi = safe_float(r.get("open_interest"))
+        vol = safe_float(r.get("volume"))
+        bucket = by_date.setdefault(d, {"put_oi": 0.0, "call_oi": 0.0, "put_vol": 0.0, "call_vol": 0.0})
+        if cp == "put":
+            bucket["put_oi"] += oi
+            bucket["put_vol"] += vol
+        else:
+            bucket["call_oi"] += oi
+            bucket["call_vol"] += vol
+    out: List[Dict[str, Any]] = []
+    for d in sorted(by_date.keys()):
+        b = by_date[d]
+        if b["call_oi"] > 0:
+            out.append({
+                "Date": d.replace("-", ""),
+                "PutCallOIRatio%": round((b["put_oi"] / b["call_oi"]) * 100.0, 2),
+                "PutCallVolumeRatio%": round((b["put_vol"] / b["call_vol"]) * 100.0, 2) if b["call_vol"] > 0 else 0.0,
+            })
+    return out
 
 
 def fetch_taifex_inst_futures() -> List[Dict[str, Any]]:
     url = "https://openapi.taifex.com.tw/v1/MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate"
-    data = http_get_json(url, timeout=20)
+    data = http_get_json(url, timeout=15)
     return data if isinstance(data, list) else []
+
+
+def fetch_taifex_inst_futures_finmind_fallback() -> List[Dict[str, Any]]:
+    start_d = (NOW_TW - dt.timedelta(days=10)).strftime("%Y-%m-%d")
+    out: List[Dict[str, Any]] = []
+    for fid, cname in (("TX", "臺股期貨"), ("MTX", "小型臺指期貨")):
+        rows = fetch_finmind("TaiwanFuturesInstitutionalInvestors", start_d, fid)
+        if not rows:
+            continue
+        latest_d = max(str(r.get("date", "")) for r in rows if r.get("date"))
+        for r in rows:
+            if str(r.get("date", "")) != latest_d:
+                continue
+            net_oi = safe_float(r.get("long_open_interest_balance_volume")) - safe_float(r.get("short_open_interest_balance_volume"))
+            out.append({
+                "Date": latest_d.replace("-", ""),
+                "ContractCode": cname,
+                "Item": str(r.get("institutional_investors", "")).strip(),
+                "OpenInterest(Net)": int(round(net_oi)),
+            })
+    return out
 
 
 def fetch_taifex_daily_futures() -> List[Dict[str, Any]]:
-    data = http_get_json("https://openapi.taifex.com.tw/v1/DailyMarketReportFut", timeout=22)
+    data = http_get_json("https://openapi.taifex.com.tw/v1/DailyMarketReportFut", timeout=18)
     return data if isinstance(data, list) else []
+
+
+def fetch_taifex_daily_futures_finmind_fallback() -> List[Dict[str, Any]]:
+    start_d = (NOW_TW - dt.timedelta(days=10)).strftime("%Y-%m-%d")
+    rows = fetch_finmind("TaiwanFuturesDaily", start_d, "MTX")
+    valid = [
+        r for r in rows
+        if str(r.get("trading_session", "")).strip() == "position"
+        and "/" not in str(r.get("contract_date", ""))
+        and safe_float(r.get("open_interest")) > 0
+    ]
+    if not valid:
+        return []
+    latest_d = max(str(r.get("date", "")) for r in valid if r.get("date"))
+    return [
+        {
+            "Date": latest_d.replace("-", ""),
+            "Contract": "MTX",
+            "TradingSession": "一般",
+            "ContractMonth(Week)": str(r.get("contract_date", "")),
+            "OpenInterest": int(round(safe_float(r.get("open_interest")))),
+        }
+        for r in valid if str(r.get("date", "")) == latest_d
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -2010,26 +2087,49 @@ def main() -> int:
         api_status["TWSE 產業類股"] = "FAIL"
         print(f"[警告] TWSE MI_INDEX 失敗: {e}")
 
-    # 6. TAIFEX Put/Call Ratio + Institutional Futures + Daily Futures (MTX Retail Ratio)
+    # 6. TAIFEX Put/Call Ratio + Institutional Futures + Daily Futures (with automatic FinMind fallback for overseas runners)
     pcr_rows: List[Dict[str, Any]] = []
     inst_fut_rows: List[Dict[str, Any]] = []
     daily_fut_rows: List[Dict[str, Any]] = []
     try:
         pcr_rows = fetch_taifex_pcr()
+        if not pcr_rows:
+            raise RuntimeError("TAIFEX P/C 回傳空陣列")
         api_status["TAIFEX 選擇權 P/C"] = f"OK ({len(pcr_rows)} 筆)"
         print(f"[OK] TAIFEX P/C Ratio: {len(pcr_rows)} 筆")
     except Exception as e:
-        api_status["TAIFEX 選擇權 P/C"] = "FAIL"
-        print(f"[警告] TAIFEX P/C 失敗: {e}")
+        print(f"[警告] TAIFEX P/C 失敗，切換 FinMind 備援: {e}")
+        try:
+            pcr_rows = fetch_taifex_pcr_finmind_fallback()
+            if pcr_rows:
+                api_status["TAIFEX 選擇權 P/C"] = f"OK (FinMind 備援 · {len(pcr_rows)} 筆)"
+                print(f"[OK] FinMind P/C 備援成功: {len(pcr_rows)} 筆")
+            else:
+                api_status["TAIFEX 選擇權 P/C"] = "FAIL"
+        except Exception as e2:
+            api_status["TAIFEX 選擇權 P/C"] = "FAIL"
+            print(f"[警告] FinMind P/C 備援亦失敗: {e2}")
 
     try:
         inst_fut_rows = fetch_taifex_inst_futures()
         daily_fut_rows = fetch_taifex_daily_futures()
+        if not inst_fut_rows or not daily_fut_rows:
+            raise RuntimeError("TAIFEX 期貨回傳空陣列")
         api_status["TAIFEX 期貨籌碼"] = f"OK ({len(inst_fut_rows)}/{len(daily_fut_rows)})"
         print(f"[OK] TAIFEX 期貨籌碼: {len(inst_fut_rows)} / {len(daily_fut_rows)}")
     except Exception as e:
-        api_status["TAIFEX 期貨籌碼"] = "FAIL"
-        print(f"[警告] TAIFEX 期貨籌碼失敗: {e}")
+        print(f"[警告] TAIFEX 期貨籌碼失敗，切換 FinMind 備援: {e}")
+        try:
+            inst_fut_rows = fetch_taifex_inst_futures_finmind_fallback()
+            daily_fut_rows = fetch_taifex_daily_futures_finmind_fallback()
+            if inst_fut_rows and daily_fut_rows:
+                api_status["TAIFEX 期貨籌碼"] = f"OK (FinMind 備援 · {len(inst_fut_rows)}/{len(daily_fut_rows)})"
+                print(f"[OK] FinMind 期貨籌碼備援成功: {len(inst_fut_rows)} / {len(daily_fut_rows)}")
+            else:
+                api_status["TAIFEX 期貨籌碼"] = "FAIL"
+        except Exception as e2:
+            api_status["TAIFEX 期貨籌碼"] = "FAIL"
+            print(f"[警告] FinMind 期貨籌碼備援亦失敗: {e2}")
 
     # Process Breadth & Stock Lookup early so TSMC 2330 & Hot Stocks can use it
     breadth_score, breadth_info, stock_lookup = score_market_breadth(stock_rows)

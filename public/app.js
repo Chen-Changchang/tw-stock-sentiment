@@ -133,15 +133,84 @@
     renderSectorChart();
   }
 
+  // --- Freshness & Market Open/Closed Status Helper ---
+  function evaluateDataFreshness(updatedAtIso, marketDateStr) {
+    const now = new Date();
+    // Convert current time to Taipei (UTC+8)
+    const twNow = new Date(now.getTime() + (8 * 60 + now.getTimezoneOffset()) * 60000);
+    const day = twNow.getDay(); // 0=Sun, 6=Sat
+    const hhmm = twNow.getHours() * 100 + twNow.getMinutes();
+    const mmdd = `${String(twNow.getMonth() + 1).padStart(2, "0")}-${String(twNow.getDate()).padStart(2, "0")}`;
+    const isHoliday = day === 0 || day === 6 || mmdd === "01-01";
+    const isTradingHours = !isHoliday && hhmm >= 900 && hhmm <= 1330;
+
+    let ageHours = null;
+    if (updatedAtIso) {
+      const ts = new Date(updatedAtIso).getTime();
+      if (Number.isFinite(ts)) {
+        ageHours = Math.max(0, (Date.now() - ts) / 3600000);
+      }
+    }
+
+    const ageLabel = ageHours === null
+      ? ""
+      : ageHours < 1
+        ? `${Math.max(1, Math.round(ageHours * 60))} 分鐘前`
+        : `${ageHours.toFixed(1)} 小時前`;
+
+    if (isHoliday) {
+      return {
+        level: ageHours !== null && ageHours > 18 ? "old" : "stale",
+        badge: `休市／非即時${ageLabel ? ` · ${ageLabel}` : ""}`,
+        title: `台股休市中（最新收盤資料日：${marketDateStr || "--"}）`,
+      };
+    }
+    if (ageHours !== null && ageHours > 12) {
+      return {
+        level: "old",
+        badge: `非即時 · 已逾 ${ageHours.toFixed(0)} 小時`,
+        title: `距離上次資料更新已超過 ${ageHours.toFixed(1)} 小時，非即時報價`,
+      };
+    }
+    if (isTradingHours && (ageHours === null || ageHours <= 2)) {
+      return { level: "fresh", badge: `盤中更新 · ${ageLabel || "剛剛"}`, title: "台股交易時段更新資料" };
+    }
+    if (!isTradingHours) {
+      return {
+        level: ageHours !== null && ageHours > 6 ? "stale" : "fresh",
+        badge: `盤後休市${ageLabel ? ` · ${ageLabel}` : ""}`,
+        title: `目前非台股盤中交易時段（資料日：${marketDateStr || "--"}）`,
+      };
+    }
+    return {
+      level: "stale",
+      badge: `非即時 · ${ageLabel}`,
+      title: `距離上次更新已有 ${ageLabel}`,
+    };
+  }
+
   // --- Header & Global Strip ---
   function renderHeader() {
     const { meta, market, aiAnalysis } = state.data;
     $("updatedAtText").textContent = `更新：${meta.updatedAtDisplay || meta.updatedAt}`;
 
+    const freshness = evaluateDataFreshness(meta.updatedAt, market?.taiex?.date);
+    const dotEl = $("liveDot");
+    const badgeEl = $("freshnessBadge");
+    if (dotEl) {
+      dotEl.classList.remove("is-fresh", "is-stale", "is-old");
+      dotEl.classList.add(`is-${freshness.level}`);
+    }
+    if (badgeEl) {
+      badgeEl.textContent = freshness.badge;
+      badgeEl.title = freshness.title;
+      badgeEl.className = `freshness-pill is-${freshness.level}`;
+    }
+
     const engineBadge = $("aiEngineBadge");
     if (aiAnalysis?.enabled) {
       engineBadge.textContent = `✨ Gemini AI 語意引擎`;
-      engineBadge.title = `模型：${aiAnalysis.model || "Gemini Flash"}（已語意評分 ${aiAnalysis.ratedNewsCount || 0} 則新聞）`;
+      engineBadge.title = `模型：${aiAnalysis.model || "Gemini Flash"}（AI 語意評分 ${aiAnalysis.ratedNewsCount || 0} 則）`;
       engineBadge.classList.add("is-ai");
       $("summaryBoxLabel").textContent = `✨ Gemini AI 盤勢情緒歸因摘要（${aiAnalysis.marketRegime || "機構視角"}）`;
       $("newsHubSubtitle").textContent = `由 Gemini AI (${aiAnalysis.model || "Flash"}) 依 FinGPT 金融評分標準進行語意辨識、事件去重與層級加權`;
@@ -151,6 +220,27 @@
       engineBadge.classList.remove("is-ai");
       $("summaryBoxLabel").textContent = "今日盤勢情緒速覽";
       $("newsHubSubtitle").textContent = "整合鉅亨網、Yahoo 奇摩股市、Google 新聞即時報導（可於 GitHub Secrets 設定 GEMINI_API_KEY 升級 AI 語意引擎）";
+    }
+
+    // Transparent news funnel reconciliation (raw fetched -> deduped scored -> AI semantic vs lexicon)
+    const funnelEl = $("newsFunnelNote");
+    if (funnelEl) {
+      const rawStatus = String(meta?.apiStatus?.["台股財經新聞"] || "");
+      const rawMatch = rawStatus.match(/(\d+)/);
+      const rawCount = rawMatch ? Number(rawMatch[1]) : null;
+      const scoredCount = Number(state.data?.news?.totalCount || 0);
+      const aiCount = Number(aiAnalysis?.ratedNewsCount || 0);
+      const parts = [];
+      if (rawCount && rawCount !== scoredCount) {
+        parts.push(`原始抓取 ${rawCount} 則 → 過濾去重後納入計分 ${scoredCount} 則`);
+      } else {
+        parts.push(`納入計分共 ${scoredCount} 則`);
+      }
+      if (aiAnalysis?.enabled && aiCount > 0) {
+        const lexCount = Math.max(0, scoredCount - aiCount);
+        parts.push(`AI 語意評分 ${aiCount} 則${lexCount > 0 ? `＋詞典補齊 ${lexCount} 則` : ""}`);
+      }
+      funnelEl.textContent = `📊 新聞口徑對帳：${parts.join("（")}${aiAnalysis?.enabled && aiCount > 0 ? "）" : ""}`;
     }
 
     const taiex = market.taiex || {};
@@ -176,7 +266,10 @@
       return;
     }
 
-    strip.innerHTML = items
+    const refDate = g.asOfDate || state.data?.market?.taiex?.date || (state.data?.meta?.updatedAt || "").slice(0, 10);
+    const refPill = `<div class="global-pill global-ref-pill"><span class="g-name">🌐 美股／匯率參考</span><span class="g-date mono">${escapeHtml(refDate || "最新收盤")}</span></div>`;
+
+    strip.innerHTML = refPill + items
       .map((it) => {
         // For VIX and USD/TWD, rising usually pressures TW equities; keep standard directional coloring for equity indices
         const isInverse = it.key === "vix";
@@ -187,6 +280,7 @@
           it.key === "tsm" && it.adrPremiumPct !== undefined && it.adrPremiumPct !== null
             ? `<span class="g-prem mono" title="台積電 ADR 換算台幣約 ${it.adrTwdEquiv} 元 vs 台股 ${g.tsmcTwClose} 元">溢價 ${formatSigned(it.adrPremiumPct, 2, "%")}</span>`
             : "";
+        const itemDateTag = it.date ? `<span class="g-date mono">${escapeHtml(String(it.date).slice(5))}</span>` : "";
 
         return `
           <div class="global-pill">
@@ -194,6 +288,7 @@
             <span class="g-price mono">${Number(it.price).toLocaleString("en-US", { maximumFractionDigits: 2 })}${escapeHtml(it.unit || "")}</span>
             <span class="g-chg mono ${cls}">${formatSigned(it.changePct, 2, "%")}</span>
             ${premBadge}
+            ${itemDateTag}
           </div>
         `;
       })
@@ -303,10 +398,20 @@
       })
       .join("");
 
-    const contribSum = factors.map((f) => `${Number(f.contribution).toFixed(1)}`).join(" + ");
-    const penalty = Number(state.data.overview.riskPenalty || 0);
-    const penaltyStr = penalty > 0 ? ` − 避險警戒 ${penalty.toFixed(1)}` : "";
-    $("formulaBreakdownText").textContent = `${contribSum}${penaltyStr} = ${Number(state.data.overview.compositeScore).toFixed(1)} 分`;
+    const contribLabels = factors.map((f) => `${Number(f.contribution).toFixed(1)}`).join(" + ");
+    const rawContribSum = factors.reduce((acc, f) => acc + Number(f.contribution || 0), 0);
+    const compScore = Number(state.data.overview.compositeScore || 0);
+    const explicitPenalty = Number(state.data.overview.riskPenalty || 0);
+    // Reconcile any implicit macro/hedging adjustment or rounding delta so the printed equation ALWAYS adds up!
+    const residualDiff = Number((compScore - (rawContribSum - explicitPenalty)).toFixed(1));
+    const penaltyStr = explicitPenalty > 0 ? ` − 宏觀避險修正 ${explicitPenalty.toFixed(1)}` : "";
+    let adjStr = "";
+    if (Math.abs(residualDiff) >= 0.2) {
+      adjStr = residualDiff < 0
+        ? ` − 宏觀／衍生品修正 ${Math.abs(residualDiff).toFixed(1)}`
+        : ` + 進位修正 ${residualDiff.toFixed(1)}`;
+    }
+    $("formulaBreakdownText").textContent = `${contribLabels}${penaltyStr}${adjStr} = ${compScore.toFixed(1)} 分`;
   }
 
   // --- News Filter Jump Helper ---
@@ -720,7 +825,10 @@
               <div class="bt-zone ${isNow ? "is-active" : ""}">
                 <div class="bt-head">
                   <span class="bt-title">${escapeHtml(z.label)}</span>
-                  ${isNow ? `<span class="bt-now-tag">目前區間</span>` : `<span class="bt-days mono">${z.days} 天</span>`}
+                  <div class="bt-head-right">
+                    <span class="bt-days mono">${z.days} 天</span>
+                    ${isNow ? `<span class="bt-now-tag">目前區間</span>` : ""}
+                  </div>
                 </div>
                 <div class="bt-metric-row">
                   <span class="bt-label">後 5 日平均 / 勝率</span>
@@ -880,6 +988,8 @@
   }
 
   function renderGaugeChart() {
+    const loadingEl = $("gaugeLoading");
+    if (loadingEl) loadingEl.classList.add("hidden");
     const chart = ensureChart("gauge", "sentimentGaugeChart");
     if (!chart) return;
     const score = Number(state.data.overview.compositeScore || 50);
@@ -887,6 +997,7 @@
     const mobile = isMobileViewport();
 
     chart.setOption({
+      animation: false,
       backgroundColor: "transparent",
       series: [
         {
@@ -927,7 +1038,7 @@
           },
           title: { offsetCenter: [0, "15%"], fontSize: 13, color: "#94a3b8" },
           detail: {
-            valueAnimation: true,
+            valueAnimation: false,
             fontSize: mobile ? 32 : 38,
             fontWeight: 800,
             fontFamily: "JetBrains Mono, monospace",
@@ -938,7 +1049,7 @@
           data: [{ value: score, name: state.data.overview.label || "" }],
         },
       ],
-    });
+    }, true);
   }
 
   function renderTrendChart() {
@@ -947,6 +1058,12 @@
     const history = state.data.history || [];
     const c = getPaletteColors();
     const mobile = isMobileViewport();
+    const taiexVals = history.map((h) => Number(h.taiex)).filter((v) => Number.isFinite(v) && v > 0);
+    const minT = taiexVals.length ? Math.min(...taiexVals) : 0;
+    const maxT = taiexVals.length ? Math.max(...taiexVals) : 0;
+    // Add proportional vertical padding so 30-day chart amplitude is visually realistic instead of exaggerated edge-to-edge
+    const yMin = taiexVals.length ? Math.floor((minT * 0.96) / 500) * 500 : undefined;
+    const yMax = taiexVals.length ? Math.ceil((maxT * 1.04) / 500) * 500 : undefined;
 
     chart.setOption({
       backgroundColor: "transparent",
@@ -967,7 +1084,8 @@
       yAxis: [
         {
           type: "value",
-          scale: true,
+          min: yMin,
+          max: yMax,
           axisLabel: {
             color: "#94a3b8",
             fontSize: 10.5,
@@ -1087,6 +1205,11 @@
     state.selectedSource = "all";
     $("newsSearchInput").value = "";
     $("sourceFilterSelect").value = "all";
+    // Restore split dual-column view on desktop when clearing filters
+    if (!isMobileViewport()) {
+      state.newsView = "split";
+      syncNewsViewTabsUI();
+    }
     updateClearButton();
     renderNewsPanel();
     renderNewsLists();

@@ -681,10 +681,19 @@ def build_alpha_seeker_decision(
     l2_coef = float(s7.get("l2Coef", 0.80))
 
     raw_y = 100.0 * env_coef * l2_coef * l3_coef * gate_discount
+    raw_y_rounded = round(raw_y, 1)
     y_pct = int(round(raw_y / 5.0) * 5)
     y_pct = max(0, min(80, y_pct))
-    if y_pct < 10 or five_score <= 2 or g6_trig:
+    zero_reasons = []
+    if five_score <= 2:
+        zero_reasons.append(f"L3 五合一僅 {five_score}/5（未達 3/5 進場門檻）")
+    if g6_trig:
+        zero_reasons.append("觸發 G6 期望值／盈虧比風控閘門")
+    if y_pct < 10:
+        zero_reasons.append(f"折算部位 {y_pct}% 低於 10% 最小建倉門檻")
+    if zero_reasons:
         y_pct = 0
+    zero_reason_text = "、".join(zero_reasons) if y_pct == 0 else ""
 
     # 7. §9.5 Tactical Dictionary & Entry/Exit Action Guidance
     is_converging = five_score >= 4
@@ -750,6 +759,8 @@ def build_alpha_seeker_decision(
         "finalRating": final_rating,
         "actionBadge": action_badge,
         "maxExposurePct": y_pct,
+        "rawExposurePct": raw_y_rounded,
+        "zeroReason": zero_reason_text,
         "exposureFormula": f"100% × L1({env_coef:.2f}) × L2({l2_coef:.2f}) × L3({l3_coef:.2f}) × GATE({gate_discount:.2f})",
         "tacticalGuidance": tactical_guidance,
         "entryExit": {
